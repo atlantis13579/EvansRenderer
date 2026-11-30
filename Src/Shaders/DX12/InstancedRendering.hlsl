@@ -126,6 +126,26 @@ float3 VegetationNormal(VertexInput input,uint instance,float3 normal)
     normal.y-=dot(normal.xz,derivative.xz);
     return normalize(normal);
 }
+// Immutable particle seeds are integrated on the GPU for each camera-facing quad.
+float4 ParticlePosition(VertexInput vertex, uint objectIndex, out float opacity)
+{
+    ObjectRecord data = Objects[objectIndex];
+    float4 timing=data.Wind, shape=data.VegetationHistory, seed=vertex.Color;
+    float lifetime=timing.y*(0.75+0.5*seed.z);
+    float phase=frac(timing.x/lifetime+seed.x), age=phase*lifetime;
+    float drag=max(shape.y,0.001);
+    float travel=(1.0-exp(-drag*age))/drag, accelerationTravel=(age-travel)/drag;
+    if (shape.y<0.001) { travel=age; accelerationTravel=0.5*age*age; }
+    float3 center=vertex.Position-float3((vertex.UV*2.0-1.0)*0.01,0);
+    center+=vertex.Normal*travel+data.Gust.xyz*accelerationTravel;
+    float noisePhase=seed.y*6.2831853;
+    center+=shape.x*phase*float3(sin(age*3.1+noisePhase),0.25*sin(age*4.7+noisePhase),cos(age*2.3+noisePhase));
+    float size=lerp(timing.z,timing.w,phase);
+    float2 corner=(vertex.UV*2.0-1.0)*size*0.5*float2(1,shape.z);
+    opacity=smoothstep(0.0,0.12,phase)*(1.0-smoothstep(0.35,1.0,phase));
+    float3 offset=normalize(BatchCamera[0].xyz)*corner.x+normalize(BatchCamera[1].xyz)*corner.y;
+    return float4(center+mul(transpose((float3x3)data.NormalTransform),offset),1);
+}
 struct SurfaceVaryings
 {
     float4 RasterPosition : SV_POSITION;
@@ -138,12 +158,19 @@ struct SurfaceVaryings
 SurfaceVaryings VSForward(VertexInput vertex, uint objectIndex : SV_InstanceID)
 {
     SurfaceVaryings result;
-    float4 worldPosition = mul(Objects[objectIndex].LocalToWorld, VegetationPosition(vertex,objectIndex,false));
+    bool particles=Objects[objectIndex].Gust.w < -0.5;
+    float opacity=1;
+    float4 local=particles ? ParticlePosition(vertex,objectIndex,opacity) : VegetationPosition(vertex,objectIndex,false);
+    float4 worldPosition = mul(Objects[objectIndex].LocalToWorld, local);
     result.RasterPosition = mul(BatchCamera, worldPosition);
     result.PositionInWorld = worldPosition.xyz / max(abs(worldPosition.w), HomogeneousTolerance);
     result.NormalInWorld = UnitVector(mul((float3x3)Objects[objectIndex].NormalTransform, vertex.Normal), float3(0, 1, 0));
     result.NormalInWorld = VegetationNormal(vertex,objectIndex,result.NormalInWorld);
     result.LinearColor = float4(DecodeVertexColor(saturate(vertex.Color.rgb)), vertex.Color.a);
+    if (particles) {
+        result.LinearColor=float4(1,1,1,opacity);
+        result.NormalInWorld=normalize(cross(BatchCamera[0].xyz,BatchCamera[1].xyz));
+    }
     result.ShadowPosition = mul(ShadowProjection, worldPosition);
     result.TextureCoordinate = float2(vertex.UV.x, 1 - vertex.UV.y);
     return result;

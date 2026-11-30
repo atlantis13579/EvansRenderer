@@ -83,6 +83,36 @@ vec4 LinearVertexColor()
     return vec4(mix(curvedBranch, linearBranch, lessThanEqual(encoded, vec3(SrgbBreak))), Color.a);
 }
 
+// GPU particles share the resident instance stream with rigid geometry.
+// A negative deformation discriminator selects analytical emission; the CPU
+// uploads immutable spawn/velocity/phase seeds, never per-frame particle positions.
+vec4 ParticlePosition(out float opacity)
+{
+    vec4 timing=Objects[gl_InstanceID].Wind, shape=Objects[gl_InstanceID].VegetationHistory, seed=Color;
+    vec3 position=Position, velocity=Normal, acceleration=Objects[gl_InstanceID].Gust.xyz;
+    vec2 uv=TextureCoordinate;
+    vec3 right=normalize(vec3(BatchProjection[0][0],BatchProjection[1][0],BatchProjection[2][0]));
+    vec3 up=normalize(vec3(BatchProjection[0][1],BatchProjection[1][1],BatchProjection[2][1]));
+
+    float lifetime = timing.y * (0.75 + 0.5 * seed.z);
+    float phase = fract(timing.x / lifetime + seed.x);
+    float age = phase * lifetime;
+    float drag = max(shape.y, 0.001);
+    float travel = (1.0 - exp(-drag * age)) / drag;
+    float accelerationTravel = (age - travel) / drag;
+    if (shape.y < 0.001) { travel = age; accelerationTravel = 0.5 * age * age; }
+    vec3 center = position - vec3((uv * 2.0 - 1.0) * 0.01, 0.0);
+    center += velocity * travel + acceleration * accelerationTravel;
+    float noisePhase = seed.y * 6.2831853;
+    center += shape.x * phase * vec3(sin(age * 3.1 + noisePhase),
+        0.25 * sin(age * 4.7 + noisePhase), cos(age * 2.3 + noisePhase));
+    float size = mix(timing.z, timing.w, phase);
+    vec2 corner = (uv * 2.0 - 1.0) * size * 0.5 * vec2(1.0, shape.z);
+    opacity = smoothstep(0.0, 0.12, phase) * (1.0 - smoothstep(0.35, 1.0, phase));
+    vec3 offset = right * corner.x + up * corner.y;
+
+    return vec4(center + transpose(mat3(Objects[gl_InstanceID].Normal)) * offset, 1.0);
+}
 // Spatially coherent gusts travel across patches; a finer wave flutters tips.
 // The quadratic profile keeps roots fixed in color, depth, reflection and motion passes.
 vec3 VegetationOffset(vec3 world, float height, vec4 wind, vec4 gust, float referenceHeight, float time)
@@ -249,11 +279,20 @@ void IlluminateVertex(vec3 position, vec3 normal, out vec3 diffuse, out vec3 spe
 #endif
 void main()
 {
-    vec4 world = Objects[gl_InstanceID].World * VegetationPosition(false);
+    bool particles=Objects[gl_InstanceID].Gust.w < -0.5;
+    float opacity=1.0;
+    vec4 local=particles ? ParticlePosition(opacity) : VegetationPosition(false);
+    vec4 world = Objects[gl_InstanceID].World * local;
     gl_Position = NativeClip(BatchProjection * world);
     WorldPosition = world.xyz / max(abs(world.w), ClipTolerance);
     WorldNormal = VegetationNormal(UnitVector(mat3(Objects[gl_InstanceID].Normal) * Normal, vec3(0.0, 1.0, 0.0)));
     VertexColor = LinearVertexColor();
+    if (particles) {
+        VertexColor=vec4(1.0,1.0,1.0,opacity);
+        vec3 right=vec3(BatchProjection[0][0],BatchProjection[1][0],BatchProjection[2][0]);
+        vec3 up=vec3(BatchProjection[0][1],BatchProjection[1][1],BatchProjection[2][1]);
+        WorldNormal=normalize(cross(right,up));
+    }
     LightPosition = LightViewProjection * world;
     TexCoord = vec2(TextureCoordinate.x, 1.0 - TextureCoordinate.y);
 #ifdef EVANS_INSTANCE_GOURAUD

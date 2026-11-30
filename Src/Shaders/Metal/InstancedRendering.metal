@@ -149,6 +149,40 @@ float3 VegetationNormal(device const MeshVertex& input, constant ObjectTransform
     normal.y-=dot(normal.xz,derivative.xz);
     return normalize(normal);
 }
+// GPU particles share the resident instance stream with rigid geometry.
+// A negative deformation discriminator selects analytical emission; the CPU
+// uploads immutable spawn/velocity/phase seeds, never per-frame particle positions.
+float4 ParticlePosition(device const MeshVertex& input, constant ObjectTransforms& object,
+    constant InstanceBlock& batch, thread float& opacity)
+{
+    float4 timing=object.Wind, shape=object.VegetationHistory;
+    float4 seed=float4(input.Values[ColorOffset],input.Values[ColorOffset+1],input.Values[ColorOffset+2],input.Values[AlphaOffset]);
+    float3 position=LocalPosition(input).xyz;
+    float3 velocity=float3(input.Values[NormalOffset],input.Values[NormalOffset+1],input.Values[NormalOffset+2]);
+    float3 acceleration=object.Gust.xyz;
+    float2 uv=float2(input.Values[TexCoordOffset],input.Values[TexCoordOffset+1]);
+    float3 right=normalize(batch.ViewProjection[0].xyz), up=normalize(batch.ViewProjection[1].xyz);
+
+    float lifetime = timing.y * (0.75 + 0.5 * seed.z);
+    float phase = fract(timing.x / lifetime + seed.x);
+    float age = phase * lifetime;
+    float drag = max(shape.y, 0.001);
+    float travel = (1.0 - exp(-drag * age)) / drag;
+    float accelerationTravel = (age - travel) / drag;
+    if (shape.y < 0.001) { travel = age; accelerationTravel = 0.5 * age * age; }
+    float3 center = position - float3((uv * 2.0 - 1.0) * 0.01, 0.0);
+    center += velocity * travel + acceleration * accelerationTravel;
+    float noisePhase = seed.y * 6.2831853;
+    center += shape.x * phase * float3(sin(age * 3.1 + noisePhase),
+        0.25 * sin(age * 4.7 + noisePhase), cos(age * 2.3 + noisePhase));
+    float size = mix(timing.z, timing.w, phase);
+    float2 corner = (uv * 2.0 - 1.0) * size * 0.5 * float2(1.0, shape.z);
+    opacity = smoothstep(0.0, 0.12, phase) * (1.0 - smoothstep(0.35, 1.0, phase));
+    float3 offset = right * corner.x + up * corner.y;
+
+    center += object.NormalWorld[0].xyz*offset.x+object.NormalWorld[1].xyz*offset.y+object.NormalWorld[2].xyz*offset.z;
+    return float4(center,1);
+}
 struct ForwardVaryings
 {
     float4 Position [[position]];
@@ -161,13 +195,20 @@ struct ForwardVaryings
 ForwardVaryings TransformForward(device const MeshVertex& input, constant ObjectTransforms& object,
     constant InstanceBlock& batch, constant DrawConstants& draw)
 {
-    float4 world = TransformRows(object.World, VegetationPosition(input,object,false));
+    bool particles=object.Gust.w < -0.5;
+    float opacity=1;
+    float4 local=particles ? ParticlePosition(input,object,batch,opacity) : VegetationPosition(input,object,false);
+    float4 world = TransformRows(object.World, local);
     ForwardVaryings output;
     // Keep world-then-camera arithmetic identical to ordinary mesh draws.
     output.Position = TransformRows(batch.ViewProjection, world);
     output.WorldPosition = world.xyz / max(abs(world.w), HomogeneousEpsilon);
     output.Normal = VegetationNormal(input,object,ObjectNormal(input, object));
     output.Color = LinearVertexColor(input);
+    if (particles) {
+        output.Color=float4(1,1,1,opacity);
+        output.Normal=normalize(cross(batch.ViewProjection[0].xyz,batch.ViewProjection[1].xyz));
+    }
     output.LightPosition = TransformRows(draw.LightViewProjection, world);
     output.TexCoord = MaterialUV(input);
     return output;

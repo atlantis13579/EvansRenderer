@@ -9,6 +9,7 @@
 #include "Renderer/Lighting/SceneLightCollection.h"
 #include "Renderer/Geometry/MeshGeometry.h"
 #include "Renderer/Geometry/Instancing.h"
+#include "Renderer/Particles/ParticleSystem.h"
 #include "Renderer/Geometry/FrustumCulling.h"
 #include "Renderer/RealtimeShaderContract.h"
 #include "Renderer/Shadows/PCSSContract.h"
@@ -227,6 +228,8 @@ namespace Evans::Renderer
 
 	void Renderer::Shutdown()
 	{
+        m_ParticleClockOrigin.reset();
+        m_ParticleTime=m_PreviousParticleTime=0;
         m_LumenGlobalDistance.reset(); m_LumenWorldCache.reset(); m_LumenGI.reset(); if (m_RHI) { m_RHI->SetLumenLighting({}); m_RHI->SetLumenWorldCache({}); m_RHI->SetLumenGlobalDistance({}); }
         m_VisibilitySources.clear(); m_VisibilityScene.reset(); m_VisibilitySceneRevision = m_VisibilityGeometryViewSerial = 0;
 		ResetFrameHistory();
@@ -753,6 +756,9 @@ namespace Evans::Renderer
         m_RenderLighting = m_AreaLighting.GetLighting();
         const double sampleTime = m_NextSampleTimeSeconds.value_or(
             std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        // Keep native float time precise even when the monotonic epoch is large.
+        if (!m_ParticleClockOrigin) m_ParticleClockOrigin=sampleTime;
+        m_ParticleTime=m_NextSampleTimeSeconds ? sampleTime : sampleTime-*m_ParticleClockOrigin;
         m_RHI->SetHairFurFrame({}); m_HairCameraDepthWritten=false;
         if (m_BoundHairGeometry)
         {
@@ -806,6 +812,8 @@ namespace Evans::Renderer
 			return Techniques::Backend::Unknown;
 		}();
 		auto frameSettings = m_Techniques;
+        if (std::any_of(m_Meshes.begin(),m_Meshes.end(),[](const auto& entry){return entry.second.Mesh.Visible && bool(entry.second.Mesh.Particles);}))
+            frameSettings.AlphaBlending=true;
         auto& cloud=frameSettings.VolumetricFog.Clouds;
         if (cloud.Animate)
         {
@@ -1067,6 +1075,7 @@ namespace Evans::Renderer
 				return abortFrame();
 			}
             m_PreviousVegetationTime=m_VegetationTime;
+            m_PreviousParticleTime=m_ParticleTime;
             CommitNaniteFrameVisibility();
             ++m_PresentedSerial;
             CommitVirtualShadows();
@@ -1335,6 +1344,13 @@ namespace Evans::Renderer
                 candidate.BoundsMaximum=Add(candidate.BoundsMaximum,{margin,margin,margin});
             }
             candidate.BoundsCenter = Multiply(Add(candidate.BoundsMinimum, candidate.BoundsMaximum), 0.5f);
+            if (candidate.Mesh.Particles)
+            {
+                candidate.Mesh.Particles->Validate();
+                const float margin=candidate.Mesh.Particles->BoundsRadius();
+                candidate.BoundsMinimum=Add(candidate.BoundsMinimum,{-margin,-margin,-margin});
+                candidate.BoundsMaximum=Add(candidate.BoundsMaximum,{margin,margin,margin});
+            }
 
 			if (!AcquireTexture(
 					mesh.Material.DiffuseImage,
@@ -1815,13 +1831,13 @@ namespace Evans::Renderer
     bool Renderer::IsRefractive(const MeshResource& mesh) const
     {
         return Techniques::UsesRefraction(m_Techniques) && m_RenderMode != RenderMode::Wireframe &&
-            mesh.Mesh.Material.Refractive;
+            mesh.Mesh.Material.Refractive && !mesh.Mesh.Particles;
     }
 
     bool Renderer::IsDepthPeeled(const MeshResource& mesh) const
     {
         return Techniques::UsesDepthPeeling(m_Techniques) && m_RenderMode != RenderMode::Wireframe &&
-            mesh.Translucent && !IsRefractive(mesh);
+            mesh.Translucent && !mesh.Mesh.Particles && !IsRefractive(mesh);
     }
 
     bool Renderer::UsesPrivateTransparency(const MeshResource& mesh) const
@@ -1848,7 +1864,7 @@ namespace Evans::Renderer
             const auto& mesh=entry.second;
             // Visibility rays must retain offscreen blockers and non-shadow-casting
             // geometry. Reuse the finalized raster LOD, but never camera-cull it.
-            if (mesh.Mesh.Visible && !UsesPrivateTransparency(mesh) &&
+            if (mesh.Mesh.Visible && !mesh.Mesh.Particles && !UsesPrivateTransparency(mesh) &&
                 !(!pathTracing && m_Techniques.AlphaBlending && mesh.Translucent)) ordered.push_back(&mesh);
         }
         std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b) { return a->Mesh.Id<b->Mesh.Id; });
@@ -2709,7 +2725,7 @@ namespace Evans::Renderer
 				continue;
 			}
 			if (UsesPrivateTransparency(mesh)) continue;
-            const bool translucent = mesh.Translucent && m_Techniques.AlphaBlending;
+			const bool translucent = bool(mesh.Mesh.Particles) || (mesh.Translucent && m_Techniques.AlphaBlending);
 			if (translucent != transparentPhase) continue;
 			if (NeedsCpuFrustumTest(mesh) && !IntersectsFrustum(
 				mesh.BoundsMinimum, mesh.BoundsMaximum,
@@ -2718,7 +2734,7 @@ namespace Evans::Renderer
 				if (!materialInputs) ++m_FrustumCulledMeshCount;
 				continue;
 			}
-			(mesh.Translucent && m_Techniques.AlphaBlending ? translucentMeshes : opaqueMeshes)
+			(translucent ? translucentMeshes : opaqueMeshes)
 				.push_back(&mesh);
 		}
 
@@ -2760,6 +2776,7 @@ namespace Evans::Renderer
 			solid.SamplesShadowMap = m_ShadowsEnabled;
 			solid.Color = mesh.Mesh.Color;
 			ConfigureMaterialPipeline(mesh, solid);
+			if (mesh.Mesh.Particles) return DrawMesh(mesh, solid);
 			PipelineState wireframe = solid;
 			wireframe.Fill = FillMode::Wireframe;
 			wireframe.Color = { 0.12f, 0.82f, 1.0f, 1.0f };
@@ -3347,6 +3364,20 @@ namespace Evans::Renderer
 
 	bool Renderer::DrawMesh(const MeshResource& mesh, const PipelineState& pipeline)
 	{
+        if (mesh.Mesh.Particles)
+        {
+            // Particle seeds only participate in transparent color rendering.
+            if (m_CurrentPass!=PassType::Color && m_CurrentPass!=PassType::EnvironmentCapture && m_CurrentPass!=PassType::PlanarCapture)
+                return true;
+            const auto& projection=m_CurrentPass==PassType::EnvironmentCapture?m_EnvironmentDrawProjection:
+                m_CurrentPass==PassType::PlanarCapture?m_PlanarFrame.ClippedViewProjection:m_RasterViewProjection;
+            auto surface=pipeline;surface.Shading=Techniques::ShadingModel::Phong;surface.Fill=FillMode::Solid;
+            surface.WireframeOverlay=false;surface.OutlineExtrusion=false;surface.SamplesShadowMap=false;
+            surface.BlendEnabled=true;surface.DepthWrite=false;surface.BackFaceCulling=false;
+            surface.DiffuseTexture=TextureCacheEntry::Handle(mesh.DiffuseTexture);
+            const std::vector<DrawInstance> instances{ParticleInstance(mesh.Mesh.WorldTransform,{},*mesh.Mesh.Particles,m_ParticleTime,m_PreviousParticleTime)};
+            return FlushDrawBatch() && SubmitMesh(mesh,surface,projection,{},&instances);
+        }
         if (m_CollectInstanceDraws && mesh.Mesh.ReorderForInstancing && !pipeline.BlendEnabled &&
             !pipeline.OutlineExtrusion && pipeline.DepthWrite && m_RenderMode==RenderMode::Solid &&
             m_CurrentPass!=PassType::Outline && !UsesParallaxMaterial(pipeline,m_CurrentPass))

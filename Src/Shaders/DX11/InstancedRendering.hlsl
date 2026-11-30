@@ -121,6 +121,36 @@ float3 VegetationNormal(MeshVertex input,uint instance,float3 normal)
     normal.y-=dot(normal.xz,derivative.xz);
     return normalize(normal);
 }
+// GPU particles share the resident instance stream with rigid geometry.
+// A negative deformation discriminator selects analytical emission; the CPU
+// uploads immutable spawn/velocity/phase seeds, never per-frame particle positions.
+float4 ParticlePosition(MeshVertex input, uint instance, out float opacity)
+{
+    InstanceData data = Instances[instance];
+    float4 timing=data.Wind, shape=data.VegetationHistory, seed=input.Color;
+    float3 position=input.Position, velocity=input.Normal, acceleration=data.Gust.xyz;
+    float2 uv=input.TexCoord;
+    float3 right=normalize(InstanceViewProjection[0].xyz), up=normalize(InstanceViewProjection[1].xyz);
+
+    float lifetime = timing.y * (0.75 + 0.5 * seed.z);
+    float phase = frac(timing.x / lifetime + seed.x);
+    float age = phase * lifetime;
+    float drag = max(shape.y, 0.001);
+    float travel = (1.0 - exp(-drag * age)) / drag;
+    float accelerationTravel = (age - travel) / drag;
+    if (shape.y < 0.001) { travel = age; accelerationTravel = 0.5 * age * age; }
+    float3 center = position - float3((uv * 2.0 - 1.0) * 0.01, 0.0);
+    center += velocity * travel + acceleration * accelerationTravel;
+    float noisePhase = seed.y * 6.2831853;
+    center += shape.x * phase * float3(sin(age * 3.1 + noisePhase),
+        0.25 * sin(age * 4.7 + noisePhase), cos(age * 2.3 + noisePhase));
+    float size = lerp(timing.z, timing.w, phase);
+    float2 corner = (uv * 2.0 - 1.0) * size * 0.5 * float2(1.0, shape.z);
+    opacity = smoothstep(0.0, 0.12, phase) * (1.0 - smoothstep(0.35, 1.0, phase));
+    float3 offset = right * corner.x + up * corner.y;
+
+    return float4(center + mul(transpose((float3x3)data.NormalWorld), offset), 1);
+}
 struct SurfaceVertex
 {
     float4 Position : SV_POSITION;
@@ -133,12 +163,19 @@ struct SurfaceVertex
 SurfaceVertex VSForward(MeshVertex input, uint instance : SV_InstanceID)
 {
     SurfaceVertex output;
-    float4 world = mul(Instances[instance].World, VegetationPosition(input,instance,false));
+    bool particles=Instances[instance].Gust.w < -0.5;
+    float opacity=1;
+    float4 local=particles ? ParticlePosition(input,instance,opacity) : VegetationPosition(input,instance,false);
+    float4 world = mul(Instances[instance].World, local);
     output.Position = mul(InstanceViewProjection, world);
     output.WorldPosition = world.xyz / max(abs(world.w), ProjectionEpsilon);
     output.Normal = SafeNormal(mul((float3x3)Instances[instance].NormalWorld, input.Normal), float3(0, 1, 0));
     output.Normal = VegetationNormal(input,instance,output.Normal);
     output.Color = float4(DecodeSRGB(saturate(input.Color.rgb)), input.Color.a);
+    if (particles) {
+        output.Color=float4(1,1,1,opacity);
+        output.Normal=normalize(cross(InstanceViewProjection[0].xyz,InstanceViewProjection[1].xyz));
+    }
     output.LightPosition = mul(LightViewProjection, world);
     output.TexCoord = float2(input.TexCoord.x, 1.0f - input.TexCoord.y);
     return output;

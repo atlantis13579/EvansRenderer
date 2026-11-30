@@ -17,6 +17,7 @@ namespace Evans::Renderer
 	// Capacity of the existing inline shader ABI, not the complete scene list.
 	constexpr std::uint32_t MaximumSceneLights = 4;
 	class SceneLightCollection;
+    struct ParticleEmitter;
 
 	struct Float2
 	{
@@ -683,6 +684,7 @@ namespace Evans::Renderer
         bool ReorderForInstancing = false;
         unsigned Vegetation = 0; // 1: root-anchored blades, 2: woody plants.
         bool ManagedLod = false;
+        std::shared_ptr<const ParticleEmitter> Particles;
 	};
 
 	struct OutlineSettings

@@ -1,4 +1,5 @@
 #include "Editor/BigWorld.hpp"
+#include "Editor/Campfire.h"
 #include "Maths/ColorSpace.h"
 #include "Rasterizer/ParallelExecutor.h"
 #include "Renderer/Reflections/EnvironmentRadiance.h"
@@ -941,6 +942,7 @@ void BuildBigWorld(SceneSnapshot& scene)
     state->Atmosphere=s.Atmosphere.Enabled ? std::make_shared<Renderer::AtmosphereModel>(s.Atmosphere) : nullptr;
     VegetationMaterials(scene); BuildTerrain(scene,s);
     state->Geometry=BuildGeometry(scene,s); state->SkyJob.reset(); UpdateVegetation(scene,*state,true); DynamicGeometry(scene,*state);
+    BuildCampfire(scene,s);
     state->SkyHour=-1; scene.World=state; ++scene.Revision;
 }
 
@@ -1067,6 +1069,7 @@ void UpdateBigWorld(SceneSnapshot& scene,Techniques::Settings& settings,bool for
         s.SunIntensity*day,{},true},{LightType::Directional,{}, {sun.X,sun.Y,sun.Z},{0.52f,0.66f,1,1},s.MoonIntensity*(1-day),{},false}};
     if (scene.Lights.size()<celestial.size()) scene.Lights.resize(celestial.size());
     for (std::size_t i=0;i<celestial.size();++i) if (!scene.Lights[i].EditorOverride) scene.Lights[i]=celestial[i];
+    UpdateCampfireLight(scene,scene.SampleTimeSeconds);
     const auto eye=scene.SceneCamera.Position;
     const auto previousSky=scene.Environment;
     const bool skyMoved=std::abs(eye.Y-state->SkyPosition.Y)>4 ||

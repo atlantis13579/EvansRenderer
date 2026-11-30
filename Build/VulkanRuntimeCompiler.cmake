@@ -58,9 +58,6 @@ function(evans_configure_glslang)
 endfunction()
 
 evans_configure_glslang()
-target_sources(EvansEditor PRIVATE
-    "${EVANS_ROOT}/Src/Renderer/Vulkan/VulkanGlslCompiler.cpp"
-    "${EVANS_ROOT}/Src/Renderer/Vulkan/VulkanShaderCompiler.cpp")
 target_compile_definitions(EvansEditor PRIVATE EVANS_SOURCE_DIRECTORY="${EVANS_ROOT}/Src")
 # Invalidate persisted SPIR-V when compiler revisions, defaults or invocation
 # flags change, including local edits to the native compiler implementation.

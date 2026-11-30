@@ -10,5 +10,5 @@ struct JobOptions
     std::string Backend="cuda";
 };
 std::filesystem::path GenerateTeapotJob(const std::filesystem::path& contentRoot,const JobOptions& options);
-void WriteTrainingGraph(const JobOptions& options);
+void WriteTrainingGraph(const JobOptions& options,const std::filesystem::path& modelSource);
 }

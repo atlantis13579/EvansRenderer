@@ -1160,14 +1160,15 @@ Renderer::MeshData RendererMeshInstance(const SceneNode& node)
     Renderer::MeshData mesh;
     mesh.Id="Node."+std::to_string(node.Id);
     mesh.SelectionGroup=node.Id;
+    mesh.Particles=node.Particles;
     mesh.Visible=node.Visible;
     mesh.PlanarReceiver=node.Name.find("Water tile ")==0;
     mesh.ReorderForInstancing=node.Name.find("Pine ")==0;
     mesh.Vegetation=node.Name.find("Grass patch ")==0?1:mesh.ReorderForInstancing?2:0;
     const bool lakebed=node.Name.find("Lakebed ")==0,weather=node.Name=="Weather";
-    mesh.ManagedLod=mesh.Vegetation!=0 || mesh.PlanarReceiver || lakebed;
+    mesh.ManagedLod=mesh.Vegetation!=0 || mesh.PlanarReceiver || lakebed || bool(mesh.Particles);
     mesh.DynamicVertices=weather || mesh.PlanarReceiver || lakebed;
-    mesh.CastShadow=!mesh.PlanarReceiver && !weather;
+    mesh.CastShadow=!mesh.PlanarReceiver && !weather && !mesh.Particles;
     mesh.Color={1,1,1,1};
     mesh.WorldTransform=ToRendererMatrix(ToMath(node.LocalTransform).ToMatrix());
     return mesh;

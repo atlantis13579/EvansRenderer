@@ -99,7 +99,7 @@ std::filesystem::path GenerateTeapotJob(const std::filesystem::path& contentRoot
     }
     SaveArray(options.DataDirectory/"images.npy",images);SaveArray(options.DataDirectory/"eyes.npy",eyes);SaveArray(options.DataDirectory/"basis.npy",basis);
     Array coords{{options.Resolution*options.Resolution,2},{}};for(int y=0;y<options.Resolution;++y) for(int x=0;x<options.Resolution;++x) coords.Data.insert(coords.Data.end(),{x+0.5f,y+0.5f});SaveArray(options.DataDirectory/"pixel_coordinates.npy",coords);
-    WriteTrainingGraph(options);
+    WriteTrainingGraph(options,contentRoot/"Neural/GaussianSplatting.graph");
     return options.DataDirectory/"training.json";
 }
 }

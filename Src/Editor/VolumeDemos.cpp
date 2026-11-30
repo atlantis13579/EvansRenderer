@@ -15,7 +15,8 @@ SceneSnapshot DemoCatalog::LoadVolume(DemoId demo) const
     scene.World=world;
     const auto& s=world->Settings;
     const float bank=LakeRadius+15;
-    scene.SceneCamera.Position={20,BigWorldHeight(s,20,bank)+9.0f,bank};
+    const float cameraX=30,cameraZ=bank+28;
+    scene.SceneCamera.Position={cameraX,BigWorldHeight(s,cameraX,cameraZ)+9.0f,cameraZ};
     scene.SceneCamera.Target={-32,LakeElevation+2,65};
     scene.SceneCamera.VerticalFieldOfViewDegrees=65;
     BuildBigWorld(scene);

@@ -147,10 +147,11 @@ namespace Evans::Renderer
 			explicit MeshInstance(const MeshData& mesh)
 				: Id(mesh.Id), WorldTransform(mesh.WorldTransform), Color(mesh.Color), Material(mesh.Material),
 				  SelectionGroup(mesh.SelectionGroup), CastShadow(mesh.CastShadow), Visible(mesh.Visible), DynamicVertices(mesh.DynamicVertices),
-                  Vegetation(mesh.Vegetation), ManagedLod(mesh.ManagedLod), PlanarReceiver(mesh.PlanarReceiver), ReorderForInstancing(mesh.ReorderForInstancing) {}
+                  Vegetation(mesh.Vegetation), ManagedLod(mesh.ManagedLod), PlanarReceiver(mesh.PlanarReceiver), ReorderForInstancing(mesh.ReorderForInstancing), Particles(mesh.Particles) {}
             unsigned Vegetation=0;
             bool ManagedLod=false;
             bool PlanarReceiver=false, ReorderForInstancing=false;
+            std::shared_ptr<const ParticleEmitter> Particles;
 		};
 
 		struct TextureCacheEntry;
@@ -408,6 +409,8 @@ namespace Evans::Renderer
         bool m_CapturingGpuPass = false;
         Techniques::RenderBuffer m_RenderBuffer=Techniques::RenderBuffer::Color;
         double m_VegetationTime=0, m_PreviousVegetationTime=0;
+        double m_ParticleTime=0, m_PreviousParticleTime=0;
+        std::optional<double> m_ParticleClockOrigin;
         std::uint64_t m_VegetationRevision=0, m_RayVegetationRevision=0;
         Float4 m_VegetationWind{0,0,0,0}, m_VegetationGust{0,0,0,0};
 		std::unordered_map<std::string, MeshResource> m_Meshes;

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace Evans::Renderer { struct GpuImage; struct EnvironmentRadiance; struct DensityVolume; }
+namespace Evans::Renderer { struct GpuImage; struct EnvironmentRadiance; struct DensityVolume; struct ParticleEmitter; }
 
 namespace Evans::Editor
 {
@@ -130,6 +130,7 @@ struct SceneNode
     bool Selectable = true;
     // A node can reuse immutable geometry with a distinct material.
     std::string MaterialOverride;
+    std::shared_ptr<const Renderer::ParticleEmitter> Particles;
 };
 
 struct Camera
