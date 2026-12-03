@@ -5,8 +5,7 @@ precision highp int;
 #ifdef EVANS_VERTEX_STAGE
 void main()
 {
-    vec2 corner = gl_VertexID == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexID == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0);
+    vec2 corner = gl_VertexID == 0 ? vec2(-1.0, -1.0) : gl_VertexID == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0);
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
@@ -32,10 +31,12 @@ void main()
         depthEdge = max(depthEdge, abs(nextDepth - depth) / max(1.0 - max(nextDepth, depth), 0.001));
         vec3 nextNormal = normalize(texelFetch(SceneNormal, neighbor, 0).xyz + vec3(1.0e-6));
         if (depth < 0.999999 && nextDepth < 0.999999)
+        {
             normalEdge = max(normalEdge, 1.0 - dot(normal, nextNormal));
+        }
     }
     float edge = max(smoothstep(DepthNormalEdge.x, DepthNormalEdge.x * 2.0, depthEdge),
-        smoothstep(DepthNormalEdge.y, DepthNormalEdge.y + 0.1, normalEdge));
+                     smoothstep(DepthNormalEdge.y, DepthNormalEdge.y + 0.1, normalEdge));
     OutColor = vec4(color.rgb * (1.0 - edge * DepthNormalEdge.z), color.a);
 }
 #endif

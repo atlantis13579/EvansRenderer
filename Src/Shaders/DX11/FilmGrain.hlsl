@@ -24,7 +24,11 @@ static const float SrgbSlope = 12.92f;
 static const float SrgbScale = 1.055f;
 static const float SrgbOffset = 0.055f;
 static const float SrgbPower = 2.4f;
-struct ScreenVertex { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 ScreenVertex VSMain(uint vertexId : SV_VertexID)
 {
     ScreenVertex output;
@@ -36,15 +40,15 @@ float3 EncodeDisplay(float3 linearColor)
 {
     float3 power = SrgbScale * pow(max(linearColor, 0.0f), 1.0f / SrgbPower) - SrgbOffset;
     return float3(linearColor.r <= SrgbLinearThreshold ? linearColor.r * SrgbSlope : power.r,
-        linearColor.g <= SrgbLinearThreshold ? linearColor.g * SrgbSlope : power.g,
-        linearColor.b <= SrgbLinearThreshold ? linearColor.b * SrgbSlope : power.b);
+                  linearColor.g <= SrgbLinearThreshold ? linearColor.g * SrgbSlope : power.g,
+                  linearColor.b <= SrgbLinearThreshold ? linearColor.b * SrgbSlope : power.b);
 }
 float3 DecodeDisplay(float3 displayColor)
 {
     float3 power = pow((displayColor + SrgbOffset) / SrgbScale, SrgbPower);
     return float3(displayColor.r <= SrgbEncodedThreshold ? displayColor.r / SrgbSlope : power.r,
-        displayColor.g <= SrgbEncodedThreshold ? displayColor.g / SrgbSlope : power.g,
-        displayColor.b <= SrgbEncodedThreshold ? displayColor.b / SrgbSlope : power.b);
+                  displayColor.g <= SrgbEncodedThreshold ? displayColor.g / SrgbSlope : power.g,
+                  displayColor.b <= SrgbEncodedThreshold ? displayColor.b / SrgbSlope : power.b);
 }
 float4 PSMain(ScreenVertex input) : SV_TARGET
 {

@@ -1,3 +1,6 @@
+
+#include "TextureSampling.hlsli"
+
 // DX11 contact visibility: an independent native HLSL implementation.
 // McGuire and Mara, "Efficient GPU Screen-Space Ray Tracing" (2014):
 // https://jcgt.org/published/0003/04/04/paper.pdf
@@ -19,7 +22,13 @@ cbuffer DepthDrawConstants : register(b0)
 Texture2D<float4> DiffuseMap : register(t1);
 Texture2D<float4> OpacityMap : register(t3);
 SamplerState SurfaceSampler : register(s0);
-struct DepthVertexInput { float3 Position : POSITION; float3 Normal : NORMAL; float4 Color : COLOR0; float2 UV : TEXCOORD0; };
+struct DepthVertexInput
+{
+    float3 Position : POSITION;
+    float3 Normal : NORMAL;
+    float4 Color : COLOR0;
+    float2 UV : TEXCOORD0;
+};
 // Preserve the complete forward varying layout: the shared instanced vertex
 // program emits COLOR and UV at these physical signature registers. Unused
 // interpolants cannot be removed from this declaration without breaking linkage.
@@ -36,15 +45,19 @@ DepthVertex VSDepth(DepthVertexInput input)
 {
     DepthVertex output = (DepthVertex)0;
     output.Position = mul(ViewProjection, mul(World, float4(input.Position, 1.0f)));
-    output.Color = input.Color; output.UV = float2(input.UV.x, 1.0f - input.UV.y);
+    output.Color = input.Color;
+    output.UV = float2(input.UV.x, 1.0f - input.UV.y);
     return output;
 }
 void PSDepth(DepthVertex input)
 {
-    float diffuseAlpha = TextureFlags.x != 0 ? DiffuseMap.Sample(SurfaceSampler, input.UV).a : 1.0f;
-    float opacity = TextureFlags.z != 0 ? OpacityMap.Sample(SurfaceSampler, input.UV).r : 1.0f;
+    float diffuseAlpha = TextureFlags.x != 0 ? EVSample(DiffuseMap, SurfaceSampler, input.UV, TextureFlags.x).a : 1.0f;
+    float opacity = TextureFlags.z != 0 ? EVSample(OpacityMap, SurfaceSampler, input.UV, TextureFlags.z).r : 1.0f;
     float alpha = saturate(input.Color.a * MaterialParameters.y * diffuseAlpha * opacity);
-    if (MaterialParameters.z > 0.0f) clip(alpha - MaterialParameters.z);
+    if (MaterialParameters.z > 0.0f)
+    {
+        clip(alpha - MaterialParameters.z);
+    }
 }
 #else
 #ifndef EVANS_CONTACT_MULTISAMPLE
@@ -88,52 +101,76 @@ float ReadDepth(int2 pixel, uint sampleIndex)
 }
 float LinearDepth(float stored)
 {
-    return DepthMetric.z != 0.0f ? rcp((1.0f - stored) / DepthMetric.x + stored / DepthMetric.y) : stored * DepthMetric.y;
+    return DepthMetric.z != 0.0f ? rcp((1.0f - stored) / DepthMetric.x + stored / DepthMetric.y)
+                                 : stored * DepthMetric.y;
 }
 bool ClipPlane(float first, float last, inout float enter, inout float leave)
 {
-    if (first < 0.0f && last < 0.0f) return false;
+    if (first < 0.0f && last < 0.0f)
+    {
+        return false;
+    }
     if ((first < 0.0f) != (last < 0.0f))
     {
         float crossing = first / (first - last);
-        if (first < 0.0f) enter = max(enter, crossing);
-        else leave = min(leave, crossing);
+        if (first < 0.0f)
+        {
+            enter = max(enter, crossing);
+        }
+        else
+        {
+            leave = min(leave, crossing);
+        }
     }
     return enter < leave;
 }
 float TraceVisibility(float3 receiver, float3 endpoint, int2 receiverPixel, uint sampleIndex)
 {
     float rayLength = length(endpoint - receiver);
-    if (rayLength <= TraceParameters.y) return 1.0f;
+    if (rayLength <= TraceParameters.y)
+    {
+        return 1.0f;
+    }
     float3 first = lerp(receiver, endpoint, TraceParameters.y / rayLength);
     float4 h0 = mul(ViewProjection, float4(first, 1.0f));
     float4 h1 = mul(ViewProjection, float4(endpoint, 1.0f));
     float enter = 0.0f, leave = 1.0f;
     if (!ClipPlane(h0.w - DepthMetric.w, h1.w - DepthMetric.w, enter, leave) ||
-        !ClipPlane(h0.w + h0.x, h1.w + h1.x, enter, leave) ||
-        !ClipPlane(h0.w - h0.x, h1.w - h1.x, enter, leave) ||
-        !ClipPlane(h0.w + h0.y, h1.w + h1.y, enter, leave) ||
-        !ClipPlane(h0.w - h0.y, h1.w - h1.y, enter, leave) ||
-        !ClipPlane(h0.z, h1.z, enter, leave) ||
-        !ClipPlane(h0.w - h0.z, h1.w - h1.z, enter, leave)) return 1.0f;
+        !ClipPlane(h0.w + h0.x, h1.w + h1.x, enter, leave) || !ClipPlane(h0.w - h0.x, h1.w - h1.x, enter, leave) ||
+        !ClipPlane(h0.w + h0.y, h1.w + h1.y, enter, leave) || !ClipPlane(h0.w - h0.y, h1.w - h1.y, enter, leave) ||
+        !ClipPlane(h0.z, h1.z, enter, leave) || !ClipPlane(h0.w - h0.z, h1.w - h1.z, enter, leave))
+    {
+        return 1.0f;
+    }
     float4 lastClip = lerp(h0, h1, leave);
-    h0 = lerp(h0, h1, enter); h1 = lastClip;
+    h0 = lerp(h0, h1, enter);
+    h1 = lastClip;
     float k0 = rcp(h0.w), k1 = rcp(h1.w);
     float2 extent = float2(ImageAndBudget.xy);
     float2 p0 = (h0.xy * k0 * float2(PixelCenter, -PixelCenter) + PixelCenter) * extent;
     float2 p1 = (h1.xy * k1 * float2(PixelCenter, -PixelCenter) + PixelCenter) * extent;
     float2 delta = p1 - p0;
-    if (max(abs(delta.x), abs(delta.y)) <= PixelDirectionEpsilon) return 1.0f;
+    if (max(abs(delta.x), abs(delta.y)) <= PixelDirectionEpsilon)
+    {
+        return 1.0f;
+    }
     // Keep uncertainty in pixel units even when clipping leaves a short ray.
     float progressTolerance = CrossingTolerance * max(extent.x, extent.y) / max(abs(delta.x), abs(delta.y));
     // Each axis has its own crossing-time uncertainty, especially on steep rays.
     float minorMotion = min(abs(delta.x), abs(delta.y));
-    float cornerTolerance = progressTolerance + (minorMotion > PixelDirectionEpsilon ?
-        CrossingTolerance * max(extent.x, extent.y) / minorMotion : 0.0f);
+    float cornerTolerance =
+        progressTolerance +
+        (minorMotion > PixelDirectionEpsilon ? CrossingTolerance * max(extent.x, extent.y) / minorMotion : 0.0f);
     int2 cell = int2(floor(p0));
     int2 step = int2(delta.x < 0.0f ? -1 : 1, delta.y < 0.0f ? -1 : 1);
-    if (delta.x < 0.0f && p0.x == floor(p0.x)) --cell.x;
-    if (delta.y < 0.0f && p0.y == floor(p0.y)) --cell.y;
+    if (delta.x < 0.0f && p0.x == floor(p0.x))
+    {
+        --cell.x;
+    }
+    if (delta.y < 0.0f && p0.y == floor(p0.y))
+    {
+        --cell.y;
+    }
     cell = clamp(cell, int2(0, 0), int2(ImageAndBudget.xy) - 1);
     float2 crossing = NoCrossing, increment = NoCrossing;
     if (abs(delta.x) > PixelDirectionEpsilon)
@@ -150,7 +187,10 @@ float TraceVisibility(float3 receiver, float3 endpoint, int2 receiverPixel, uint
     float begin = 0.0f;
     [loop] for (uint visited = 0u; visited < min(ImageAndBudget.z, MaximumTraceSteps); ++visited)
     {
-        if (any(cell < 0) || any(cell >= int2(ImageAndBudget.xy))) break;
+        if (any(cell < 0) || any(cell >= int2(ImageAndBudget.xy)))
+        {
+            break;
+        }
         float finish = min(min(crossing.x, crossing.y), 1.0f);
         float stored = ReadDepth(cell, sampleIndex);
         if (finish > begin + progressTolerance && any(cell != receiverPixel) && stored < ClearDepth)
@@ -159,25 +199,43 @@ float TraceVisibility(float3 receiver, float3 endpoint, int2 receiverPixel, uint
             float atBegin = lerp(q0, q1, begin) / lerp(k0, k1, begin);
             float atEnd = lerp(q0, q1, finish) / lerp(k0, k1, finish);
             float axialTolerance = DepthUncertaintyUlps * FloatPrecision *
-                max(1.0f, max(max(abs(front), abs(back)), max(abs(atBegin), abs(atEnd))));
+                                   max(1.0f, max(max(abs(front), abs(back)), max(abs(atBegin), abs(atEnd))));
             // Axial depth is monotonic over a clipped straight segment: interval
             // overlap beyond roundoff gives visibility without solving a root.
-            if (max(atBegin, atEnd) >= front + axialTolerance && min(atBegin, atEnd) <= back - axialTolerance) return 0.0f;
+            if (max(atBegin, atEnd) >= front + axialTolerance && min(atBegin, atEnd) <= back - axialTolerance)
+            {
+                return 0.0f;
+            }
         }
-        if (finish >= 1.0f) break;
+        if (finish >= 1.0f)
+        {
+            break;
+        }
         // Match the reference's half-open corner ownership at float precision.
         // A vanishing interval must not invent an extra blocker or consume budget.
         begin = max(begin, finish);
-        if (crossing.x <= finish + cornerTolerance) { begin = max(begin, crossing.x); cell.x += step.x; crossing.x += increment.x; }
-        if (crossing.y <= finish + cornerTolerance) { begin = max(begin, crossing.y); cell.y += step.y; crossing.y += increment.y; }
+        if (crossing.x <= finish + cornerTolerance)
+        {
+            begin = max(begin, crossing.x);
+            cell.x += step.x;
+            crossing.x += increment.x;
+        }
+        if (crossing.y <= finish + cornerTolerance)
+        {
+            begin = max(begin, crossing.y);
+            cell.y += step.y;
+            crossing.y += increment.y;
+        }
     }
     return 1.0f;
 }
 
-[numthreads(ThreadsPerAxis, ThreadsPerAxis, 1)]
-void CSMain(uint3 dispatch : SV_DispatchThreadID)
+[numthreads(ThreadsPerAxis, ThreadsPerAxis, 1)] void CSMain(uint3 dispatch : SV_DispatchThreadID)
 {
-    if (any(dispatch.xy >= ImageAndBudget.xy) || dispatch.z >= ImageAndBudget.w) return;
+    if (any(dispatch.xy >= ImageAndBudget.xy) || dispatch.z >= ImageAndBudget.w)
+    {
+        return;
+    }
     int2 pixel = int2(dispatch.xy);
     float depth = ReadDepth(pixel, dispatch.z);
     float visibility = 1.0f;
@@ -199,8 +257,10 @@ void CSMain(uint3 dispatch : SV_DispatchThreadID)
             float lightDistance = length(towardLight);
             if (lightDistance > 0.0f && all(isfinite(receiver)) && isfinite(lightDistance))
             {
-                float distance = LightPositionType.w == 0.0f ? TraceParameters.x : min(TraceParameters.x, lightDistance);
-                visibility = TraceVisibility(receiver, receiver + towardLight * (distance / lightDistance), pixel, dispatch.z);
+                float distance =
+                    LightPositionType.w == 0.0f ? TraceParameters.x : min(TraceParameters.x, lightDistance);
+                visibility =
+                    TraceVisibility(receiver, receiver + towardLight * (distance / lightDistance), pixel, dispatch.z);
             }
         }
     }

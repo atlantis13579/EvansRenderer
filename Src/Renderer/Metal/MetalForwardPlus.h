@@ -17,7 +17,7 @@ namespace Evans::Renderer
     // be reused until the retained command buffer completes successfully.
     class MetalForwardPlus
     {
-    public:
+      public:
         explicit MetalForwardPlus(TiledLightShader shader = TiledLightShader::ForwardPlus);
         ~MetalForwardPlus(); // Waits for submitted work; discard unsubmitted work first.
         MetalForwardPlus(const MetalForwardPlus&) = delete;
@@ -27,12 +27,14 @@ namespace Evans::Renderer
         bool AbortFrame(std::string& error);
         bool Shutdown(std::string& error);
         bool Record(void* commandBuffer, void* depthTexture, const Matrix4& camera,
-            const std::vector<ForwardPlusLightBounds>& lights, const ForwardPlusParameters& parameters, std::string& error);
+                    const std::vector<ForwardPlusLightBounds>& lights, const ForwardPlusParameters& parameters,
+                    std::string& error);
         void* Headers() const; // Borrowed id<MTLBuffer>, ForwardPlusTile records.
         void* Indices() const; // Borrowed id<MTLBuffer>, 32-bit scene-light indices.
         ForwardPlusGrid Grid() const;
-    private:
+
+      private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
     };
-}
+} // namespace Evans::Renderer

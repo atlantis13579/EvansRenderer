@@ -1,4 +1,7 @@
 #version 450
+
+#include "TextureSampling.glsl"
+
 // Rigid per-pixel motion vectors from current/previous homogeneous positions.
 // Interpolate the previous clip position before dividing by W, replay opaque
 // alpha coverage against read-only depth, and output top-left pixel displacement,
@@ -13,9 +16,10 @@ layout(set = 0, binding = 0, std140, row_major) uniform MotionConstants
     mat4 InverseViewProjection;
     vec4 DepthPlane;
     vec4 ViewportExposure; // width, height, shutter / (2 * interval), radius limit
-    vec4 Material; // object/material opacity, alpha cutoff
-    uvec4 Options; // filter pass, diffuse texture, opacity texture, history valid
-} Motion;
+    vec4 Material;         // object/material opacity, alpha cutoff
+    uvec4 Options;         // filter pass, diffuse texture, opacity texture, history valid
+}
+Motion;
 
 const float HalfPixel = 0.5;
 const float MinimumHomogeneousW = 1.0e-7;
@@ -53,21 +57,38 @@ const float MaximumHalfFloat = 65504.0;
 void main()
 {
     float alpha = Opacity;
-    if (Motion.Options.y != 0u) alpha *= texture(sampler2D(DiffuseMap, MaterialSampler), TexCoord).a;
-    if (Motion.Options.z != 0u) alpha *= texture(sampler2D(OpacityMap, MaterialSampler), TexCoord).r;
-    if (Motion.Material.y > 0.0 && clamp(alpha, 0.0, 1.0) < Motion.Material.y) discard;
+    if (Motion.Options.y != 0u)
+    {
+        alpha *= EVSampleSeparate(DiffuseMap, MaterialSampler, TexCoord, float(Motion.Options.y)).a;
+    }
+    if (Motion.Options.z != 0u)
+    {
+        alpha *= EVSampleSeparate(OpacityMap, MaterialSampler, TexCoord, float(Motion.Options.z)).r;
+    }
+    if (Motion.Material.y > 0.0 && clamp(alpha, 0.0, 1.0) < Motion.Material.y)
+    {
+        discard;
+    }
     OutVelocity = vec4(0.0);
-    if (Motion.Options.w == 0u || PreviousClip.w <= MinimumHomogeneousW) return;
+    if (Motion.Options.w == 0u || PreviousClip.w <= MinimumHomogeneousW)
+    {
+        return;
+    }
     // Interpolate clip positions, not pre-divided NDC: the latter distorts
     // correspondence on triangles with nonuniform perspective depth.
     vec3 previousNdc = PreviousClip.xyz / PreviousClip.w;
-    if (any(isnan(previousNdc)) || any(isinf(previousNdc)) ||
-        previousNdc.z < 0.0 || previousNdc.z > ClearDepth) return;
+    if (any(isnan(previousNdc)) || any(isinf(previousNdc)) || previousNdc.z < 0.0 || previousNdc.z > ClearDepth)
+    {
+        return;
+    }
     vec2 previousPixel = (previousNdc.xy * vec2(HalfPixel, -HalfPixel) + HalfPixel) * Motion.ViewportExposure.xy;
     // Subtract sampling jitter after converting to the common pixel convention.
     vec2 velocity = gl_FragCoord.xy - previousPixel - Motion.Material.zw;
-    if (any(greaterThan(abs(velocity), vec2(MaximumHalfFloat)))) return;
+    if (any(greaterThan(abs(velocity), vec2(MaximumHalfFloat))))
+    {
+        return;
+    }
     // Reversed device depth preserves relative precision in the half-float target.
-    OutVelocity = vec4(velocity, 1.0-previousNdc.z, 1.0);
+    OutVelocity = vec4(velocity, 1.0 - previousNdc.z, 1.0);
 }
 #endif

@@ -47,5 +47,6 @@ namespace Evans::Renderer
     // order; chart seams can later be represented in a separate vertex stream.
     // Failure leaves the previous output intact.
     [[nodiscard]] bool BuildLightmapAtlas(std::shared_ptr<const SceneRayQuery> scene,
-        const LightmapAtlasSettings& settings, LightmapAtlas& output, std::string& error);
-}
+                                          const LightmapAtlasSettings& settings, LightmapAtlas& output,
+                                          std::string& error);
+} // namespace Evans::Renderer

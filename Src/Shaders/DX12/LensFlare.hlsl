@@ -21,13 +21,16 @@ static const float3 Rec709 = float3(0.2126f, 0.7152f, 0.0722f);
 static const int FeatureCount = 4;
 // Signed scale places each ghost relative to the optical center; negative mirrors.
 static const float FeatureScale[FeatureCount] = {-1.0f, -0.5f, 0.5f, 1.5f};
-static const float3 FeatureTint[FeatureCount] = {
-    float3(1.0f, 0.65f, 0.35f), float3(0.4f, 0.75f, 1.0f),
-    float3(0.65f, 1.0f, 0.5f), float3(1.0f, 0.4f, 0.65f)};
+static const float3 FeatureTint[FeatureCount] = {float3(1.0f, 0.65f, 0.35f), float3(0.4f, 0.75f, 1.0f),
+                                                 float3(0.65f, 1.0f, 0.5f), float3(1.0f, 0.4f, 0.65f)};
 static const float BorderFade = 0.05f, HaloWidth = 0.08f, HaloGain = 0.5f;
 static const int ConvolutionRadius = 2;
 static const float Binomial[3] = {0.375f, 0.25f, 0.0625f};
-struct ScreenOutput { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct ScreenOutput
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 ScreenOutput VSMain(uint id : SV_VertexID)
 {
     const float FarCorner = 3.0f;
@@ -64,7 +67,8 @@ float4 PSMain(ScreenOutput fragment) : SV_TARGET
     {
         float2 delta = InverseSourceExtentBloom.xy * 0.5f;
         float3 sum = Highlight(coordinate - delta) + Highlight(coordinate + delta) +
-            Highlight(coordinate + delta * float2(-1.0f, 1.0f)) + Highlight(coordinate + delta * float2(1.0f, -1.0f));
+                     Highlight(coordinate + delta * float2(-1.0f, 1.0f)) +
+                     Highlight(coordinate + delta * float2(1.0f, -1.0f));
         const float Quarter = 0.25f;
         return float4(min(sum * Quarter, HalfFloatLimit), 0.0f);
     }
@@ -72,8 +76,9 @@ float4 PSMain(ScreenOutput fragment) : SV_TARGET
     {
         float2 displacement = coordinate - 0.5f;
         float3 generated = 0.0f;
-        [unroll] for (int index = 0; index < FeatureCount; ++index)
-            generated += ReadFeature(0.5f + displacement / (FeatureScale[index] * FlareThresholdIntensitySpacingRadius.z)) * FeatureTint[index] / FeatureCount;
+        [unroll] for (int index = 0; index < FeatureCount; ++index) generated +=
+            ReadFeature(0.5f + displacement / (FeatureScale[index] * FlareThresholdIntensitySpacingRadius.z)) *
+            FeatureTint[index] / FeatureCount;
         float2 radial = displacement * float2(FlareAspect.x, 1.0f);
         float distanceToCenter = length(radial);
         float radius = FlareThresholdIntensitySpacingRadius.w;
@@ -88,10 +93,12 @@ float4 PSMain(ScreenOutput fragment) : SV_TARGET
     }
     if (operation == HorizontalPass || operation == VerticalPass)
     {
-        float2 stepUV = operation == HorizontalPass ? float2(InverseSourceExtentBloom.x, 0.0f) : float2(0.0f, InverseSourceExtentBloom.y);
+        float2 stepUV = operation == HorizontalPass ? float2(InverseSourceExtentBloom.x, 0.0f)
+                                                    : float2(0.0f, InverseSourceExtentBloom.y);
         float3 filtered = ReadImage(Scene, coordinate).rgb * Binomial[0];
-        [unroll] for (int offset = 1; offset <= ConvolutionRadius; ++offset)
-            filtered += (ReadImage(Scene, coordinate + stepUV * offset).rgb + ReadImage(Scene, coordinate - stepUV * offset).rgb) * Binomial[offset];
+        [unroll] for (int offset = 1; offset <= ConvolutionRadius; ++offset) filtered +=
+            (ReadImage(Scene, coordinate + stepUV * offset).rgb + ReadImage(Scene, coordinate - stepUV * offset).rgb) *
+            Binomial[offset];
         return float4(min(filtered, HalfFloatLimit), 0.0f);
     }
     float4 original = ReadImage(Scene, coordinate);

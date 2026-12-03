@@ -25,7 +25,10 @@ static const float MinimumDiskArea = 1.0f;
 static const float MinimumAccumulatedWeight = 1.0e-7f;
 static const float MaximumHalfFloatRadiance = 65504.0f;
 
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint vertexId : SV_VertexID)
 {
     float2 corner = float2((vertexId << 1u) & 2u, vertexId & 2u);
@@ -56,7 +59,10 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
     int2 pixel = int2(input.Position.xy);
     float4 center = SourceColor.Load(int3(pixel, 0));
     if (Options.x == CompositePass || ViewportRadius.z <= 0.0f || CoCScaleBias.w <= 0.0f ||
-        (CoCScaleBias.x == 0.0f && CoCScaleBias.y == 0.0f)) return center;
+        (CoCScaleBias.x == 0.0f && CoCScaleBias.y == 0.0f))
+    {
+        return center;
+    }
 
     uint width, height;
     SourceColor.GetDimensions(width, height);
@@ -71,7 +77,10 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
         [loop] for (int x = -searchExtent; x <= searchExtent; ++x)
         {
             float distance = sqrt(float(x * x + y * y));
-            if (distance > searchRadius) continue;
+            if (distance > searchRadius)
+            {
+                continue;
+            }
             // Edge extension retains the kernel's original offset and coverage.
             int2 neighbor = clamp(pixel + int2(x, y), int2(0, 0), extent - 1);
             float radius = CircleOfConfusion(OpaqueDepth.Load(int3(neighbor, 0)));
@@ -95,9 +104,13 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
     }
     float3 result = center.rgb;
     if (farWeight > MinimumAccumulatedWeight)
+    {
         result = lerp(result, farColor / farWeight, BlurAmount(abs(centerRadius)));
+    }
     if (nearWeight > MinimumAccumulatedWeight)
+    {
         result = lerp(result, nearColor / nearWeight, saturate(nearWeight));
+    }
     // The composite pass writes RGB only, retaining the scene's original alpha.
     return float4(min(result, MaximumHalfFloatRadiance), center.a);
 }

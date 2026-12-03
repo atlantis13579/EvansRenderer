@@ -5,8 +5,9 @@
 void main()
 {
     const float TriangleFarCorner = 3.0;
-    vec2 position = gl_VertexIndex == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexIndex == 1 ? vec2(TriangleFarCorner, -1.0) : vec2(-1.0, TriangleFarCorner);
+    vec2 position = gl_VertexIndex == 0   ? vec2(-1.0, -1.0)
+                    : gl_VertexIndex == 1 ? vec2(TriangleFarCorner, -1.0)
+                                          : vec2(-1.0, TriangleFarCorner);
     gl_Position = vec4(position, 0.0, 1.0);
 }
 #else
@@ -14,7 +15,8 @@ layout(set = 0, binding = 0, std140) uniform PostConstants
 {
     vec4 InverseExtentStrengths;
     uvec4 GrainSeedReserved;
-} Post;
+}
+Post;
 layout(set = 0, binding = 2) uniform texture2D SceneColor;
 layout(set = 0, binding = 5) uniform sampler ColorSampler;
 layout(location = 0) out vec4 OutputColor;

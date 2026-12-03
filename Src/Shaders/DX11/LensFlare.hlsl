@@ -20,15 +20,18 @@ static const float RadianceEpsilon = 0.000001f;
 static const float3 LuminanceWeights = float3(0.2126f, 0.7152f, 0.0722f);
 static const int GhostCount = 4;
 static const float GhostScale[GhostCount] = {-1.0f, -0.5f, 0.5f, 1.5f};
-static const float3 GhostTint[GhostCount] = {
-    float3(1.0f, 0.65f, 0.35f), float3(0.4f, 0.75f, 1.0f),
-    float3(0.65f, 1.0f, 0.5f), float3(1.0f, 0.4f, 0.65f)};
+static const float3 GhostTint[GhostCount] = {float3(1.0f, 0.65f, 0.35f), float3(0.4f, 0.75f, 1.0f),
+                                             float3(0.65f, 1.0f, 0.5f), float3(1.0f, 0.4f, 0.65f)};
 static const float EdgeFadeWidth = 0.05f;
 static const float HaloThickness = 0.08f; // Viewport-height units.
 static const float HaloWeight = 0.5f;
 static const int BlurRadius = 2;
 static const float BlurWeight[3] = {0.375f, 0.25f, 0.0625f}; // Normalized binomial [1,4,6,4,1]/16.
-struct FullscreenVertex { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct FullscreenVertex
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 FullscreenVertex VSMain(uint id : SV_VertexID)
 {
     FullscreenVertex output;
@@ -61,9 +64,8 @@ float4 PSMain(FullscreenVertex input) : SV_TARGET
     if (PassToneMapping.x == ExtractPass)
     {
         float3 sum = 0.0f;
-        [unroll] for (int y = 0; y < 2; ++y)
-            [unroll] for (int x = 0; x < 2; ++x)
-                sum += ExtractBright(uv + (float2(x, y) - 0.5f) * InverseSourceExtentBloom.xy);
+        [unroll] for (int y = 0; y < 2; ++y)[unroll] for (int x = 0; x < 2; ++x) sum +=
+            ExtractBright(uv + (float2(x, y) - 0.5f) * InverseSourceExtentBloom.xy);
         const float BoxNormalization = 0.25f;
         return float4(min(sum * BoxNormalization, MaximumHalfRadiance), 0.0f);
     }
@@ -71,8 +73,9 @@ float4 PSMain(FullscreenVertex input) : SV_TARGET
     {
         float2 offset = uv - 0.5f;
         float3 features = 0.0f;
-        [unroll] for (int ghost = 0; ghost < GhostCount; ++ghost)
-            features += FeatureSample(0.5f + offset / (GhostScale[ghost] * FlareThresholdIntensitySpacingRadius.z)) * GhostTint[ghost] / GhostCount;
+        [unroll] for (int ghost = 0; ghost < GhostCount; ++ghost) features +=
+            FeatureSample(0.5f + offset / (GhostScale[ghost] * FlareThresholdIntensitySpacingRadius.z)) *
+            GhostTint[ghost] / GhostCount;
         float2 metric = offset * float2(FlareAspect.x, 1.0f);
         float radius = length(metric);
         float haloRadius = FlareThresholdIntensitySpacingRadius.w;
@@ -87,12 +90,16 @@ float4 PSMain(FullscreenVertex input) : SV_TARGET
     }
     if (PassToneMapping.x == BlurHorizontalPass || PassToneMapping.x == BlurVerticalPass)
     {
-        float2 axis = PassToneMapping.x == BlurHorizontalPass ? float2(InverseSourceExtentBloom.x, 0.0f) : float2(0.0f, InverseSourceExtentBloom.y);
+        float2 axis = PassToneMapping.x == BlurHorizontalPass ? float2(InverseSourceExtentBloom.x, 0.0f)
+                                                              : float2(0.0f, InverseSourceExtentBloom.y);
         float3 sum = SampleClamped(SourceColor, uv).rgb * BlurWeight[0];
-        [unroll] for (int tap = 1; tap <= BlurRadius; ++tap)
-            sum += (SampleClamped(SourceColor, uv + tap * axis).rgb + SampleClamped(SourceColor, uv - tap * axis).rgb) * BlurWeight[tap];
+        [unroll] for (int tap = 1; tap <= BlurRadius; ++tap) sum +=
+            (SampleClamped(SourceColor, uv + tap * axis).rgb + SampleClamped(SourceColor, uv - tap * axis).rgb) *
+            BlurWeight[tap];
         return float4(min(sum, MaximumHalfRadiance), 0.0f);
     }
     float4 scene = SampleClamped(SourceColor, uv);
-    return float4(min(scene.rgb + SampleClamped(FlareColor, uv).rgb * FlareThresholdIntensitySpacingRadius.y, MaximumHalfRadiance), scene.a);
+    return float4(min(scene.rgb + SampleClamped(FlareColor, uv).rgb * FlareThresholdIntensitySpacingRadius.y,
+                      MaximumHalfRadiance),
+                  scene.a);
 }

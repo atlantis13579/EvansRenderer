@@ -1,3 +1,121 @@
+// A one-texel depth/zero fallback selects full-rate lighting when disabled.
+Texture2D<float4> ShadingRateImage : register(t25);
+bool EVRateLeader(uint2 pixel)
+{
+    uint width, height;
+    ShadingRateImage.GetDimensions(width, height);
+    uint2 cell = min(pixel / 4u, max(uint2(width, height), 1u) - 1u);
+    uint rate = uint(clamp(round(ShadingRateImage.Load(int3(cell, 0)).x), 1.0, 4.0));
+    return all(pixel % rate == uint2(0, 0));
+}
+
+#include "TextureSampling.hlsli"
+
+#include "ShadowAtlasReceiver.hlsli"
+
+#include "MaterialTangent.hlsli"
+
+#include "MaterialRoughness.hlsli"
+
+cbuffer LTCLookup : register(b10)
+{
+    float4 LTCValues[864];
+};
+
+#define EVANS_PIXEL_MATERIAL_LOBES 1
+#include "LayeredMaterial.hlsli"
+#undef EVANS_PIXEL_MATERIAL_LOBES
+
+// Filterable exponential variance and Hamburger four-moment shadows.
+// Lauritzen (2008); Peters and Klein, Moment Shadow Mapping (2015).
+// Affine-normalized exponential warps keep the clear value (1,1,1,1).
+float2 ShadowExponentialWarp(float depth)
+{
+    const float Exponent = 5.0;
+    return float2((exp(Exponent * depth) - 1.0) / (exp(Exponent) - 1.0),
+                  (1.0 - exp(-Exponent * depth)) / (1.0 - exp(-Exponent)));
+}
+float2 ShadowExponentialSlope(float depth)
+{
+    const float Exponent = 5.0;
+    return float2(Exponent * exp(Exponent * depth) / (exp(Exponent) - 1.0),
+                  Exponent * exp(-Exponent * depth) / (1.0 - exp(-Exponent)));
+}
+float4 EncodeShadowMoments(float depth, float variance, uint method)
+{
+    if (method == 1u)
+    {
+        float2 warped = ShadowExponentialWarp(depth), slope = ShadowExponentialSlope(depth);
+        float2 second = warped * warped + variance * slope * slope;
+        return float4(warped.x, second.x, warped.y, second.y);
+    }
+    float squared = depth * depth;
+    return float4(depth, squared + variance, depth * (squared + 3.0 * variance),
+                  squared * squared + 6.0 * squared * variance + 3.0 * variance * variance);
+}
+float MomentChebyshev(float2 moments, float receiver, float minimumVariance)
+{
+    float difference = receiver - moments.x;
+    if (difference <= 0.0)
+    {
+        return 1.0;
+    }
+    float variance = max(moments.y - moments.x * moments.x, minimumVariance);
+    return variance / max(variance + difference * difference, 1.0e-20);
+}
+float MomentShadowVisibility(float4 moments, float receiver, float varianceFloor, float bleeding, float method)
+{
+    float visibility = MomentChebyshev(moments.xy, receiver, varianceFloor);
+    if (method > 0.5 && method < 1.5)
+    {
+        float2 warp = ShadowExponentialWarp(clamp(receiver, 0.0, 1.0));
+        float2 derivative = ShadowExponentialSlope(clamp(receiver, 0.0, 1.0));
+        visibility = min(MomentChebyshev(moments.xy, warp.x, varianceFloor * derivative.x * derivative.x),
+                         MomentChebyshev(moments.zw, warp.y, varianceFloor * derivative.y * derivative.y));
+    }
+    else if (method > 1.5)
+    {
+        // A small uniform-depth mixture regularizes the positive moment matrix.
+        float4 b = moments * 0.9999 + float4(0.5, 1.0 / 3.0, 0.25, 0.2) * 0.0001;
+        float d22 = b.y - b.x * b.x;
+        float l32d22 = b.z - b.x * b.y;
+        float d33d22 = (b.w - b.y * b.y) * d22 - l32d22 * l32d22;
+        if (d22 > 1.0e-8 && d33d22 > 1.0e-12)
+        {
+            // Solve the Hankel moment system through its LDL transpose factors.
+            float l32 = l32d22 / d22;
+            float3 polynomial = float3(1.0, receiver - b.x, receiver * receiver - b.y);
+            polynomial.z = (polynomial.z - l32 * polynomial.y) * d22 / d33d22;
+            polynomial.y = polynomial.y / d22 - l32 * polynomial.z;
+            polynomial.x -= dot(polynomial.yz, b.xy);
+            if (abs(polynomial.z) > 1.0e-8)
+            {
+                float p = polynomial.y / polynomial.z, q = polynomial.x / polynomial.z;
+                float root = sqrt(max(p * p * 0.25 - q, 0.0));
+                float z1 = -0.5 * p - root, z2 = -0.5 * p + root;
+                float occlusion = 0.0;
+                if (receiver > z1)
+                {
+                    float first = receiver > z2 ? z1 : receiver;
+                    float second = receiver > z2 ? receiver : z1;
+                    float denominator = (z2 - second) * (receiver - z1);
+                    if (abs(denominator) > 1.0e-12)
+                    {
+                        float weight = (first * z2 - b.x * (first + z2) + b.y) / denominator;
+                        occlusion = (receiver > z2 ? 1.0 : 0.0) + weight;
+                        visibility = 1.0 - clamp(occlusion, 0.0, 1.0);
+                    }
+                }
+                else
+                {
+                    visibility = 1.0;
+                }
+            }
+        }
+    }
+    return clamp((visibility - bleeding) / max(1.0 - bleeding, 0.0001), 0.0, 1.0);
+}
+
 // Anime environment palette: lift photographic albedo, keep broad form lighting,
 // tint the diffuse ramp and limit highlights. These are artistic defaults, not
 // a reproduction of Genshin assets. Art direction: Cai, GDC 2021,
@@ -18,13 +136,18 @@ static const float3 ToonWarmLight = float3(1.0, 0.94, 0.82);
 static const float3 ToonSkyFill = float3(0.24, 0.29, 0.4);
 float3 ToonAlbedo(float3 color, float model)
 {
-    if (model != ToonShadingModel) return color;
+    if (model != ToonShadingModel)
+    {
+        return color;
+    }
     float3 paint = pow(saturate(color), ToonAlbedoExponent);
     paint = floor(paint * ToonPaletteSteps + 0.5) / ToonPaletteSteps;
     return saturate(lerp(dot(paint, ToonLuma).xxx, paint, ToonColorSaturation));
 }
 float3 ToonAmbient(float3 albedo, float3 ambient, float model)
-{ return model == ToonShadingModel ? max(ambient, albedo * ToonSkyFill) : ambient; }
+{
+    return model == ToonShadingModel ? max(ambient, albedo * ToonSkyFill) : ambient;
+}
 float3 ToonResponse(float cosine, float bands)
 {
     float angularBand = saturate(cosine) * bands;
@@ -33,7 +156,9 @@ float3 ToonResponse(float cosine, float bands)
     return lerp(ToonCoolShadow, ToonWarmLight, level) * lerp(ToonShadowFloor, 1.0, level) * ToonLightScale;
 }
 float ToonHighlight(float value)
-{ return step(ToonHighlightThreshold, value) * ToonHighlightStrength; }
+{
+    return step(ToonHighlightThreshold, value) * ToonHighlightStrength;
+}
 
 // Integrate a small screen-space footprint in the existing diffuse texture.
 // Alpha remains the center sample, preserving foliage and curtain coverage.
@@ -41,250 +166,23 @@ static const float ToonTextureRadius = 1.25;
 static const int ToonTextureKernelRadius = 1;
 static const int ToonTextureKernelWidth = ToonTextureKernelRadius * 2 + 1;
 static const float ToonTextureSampleWeight = 1.0 / (ToonTextureKernelWidth * ToonTextureKernelWidth);
-float3 ToonTextureColor(Texture2D<float4> image, SamplerState surfaceSampler,
-    float2 uv, float2 uvDx, float2 uvDy)
+float3 ToonTextureColor(Texture2D<float4> image, SamplerState surfaceSampler, float2 uv, float2 uvDx, float2 uvDy,
+                        float virtualFlags)
 {
     float3 color = 0;
-    [unroll] for (int y = -ToonTextureKernelRadius; y <= ToonTextureKernelRadius; ++y)
-        [unroll] for (int x = -ToonTextureKernelRadius; x <= ToonTextureKernelRadius; ++x)
-            color += image.SampleGrad(surfaceSampler, uv + ToonTextureRadius * (x * uvDx + y * uvDy), uvDx, uvDy).rgb;
+    [unroll] for (int y = -ToonTextureKernelRadius; y <= ToonTextureKernelRadius;
+                  ++y)[unroll] for (int x = -ToonTextureKernelRadius; x <= ToonTextureKernelRadius; ++x) color +=
+        EVSampleGrad(image, surfaceSampler, uv + ToonTextureRadius * (x * uvDx + y * uvDy), uvDx, uvDy, virtualFlags)
+            .rgb;
     return color * ToonTextureSampleWeight;
 }
 
 #if defined(EVANS_TILED_DEFERRED_SURFACE) && !defined(EVANS_VERTEX_STAGE)
-// DX11 world-space shadow queries. Woop, Benthin and Wald, JCGT 2013.
-// https://jcgt.org/published/0002/01/05/ . Forward escape links bound traversal;
-// independent alpha planes preserve bilinear cutout coverage. The RGBA32UI ABI
-// is described in RayTracedShadowScene.h. No screen-space visibility is assumed.
-Texture2D<uint4> ShadowRayScene : register(t20);
-static const uint ShadowRayCasterFlag=1u,ShadowRayImageABI=1u;
-static const uint ShadowRayCountsHeader=0u,ShadowRayOffsetsHeader=1u,ShadowRayTraceHeader=2u,ShadowRayLightHeader=3u;
-static const uint ShadowRayNodeSize=3u,ShadowRayTriangleSize=6u,ShadowRayMaterialSize=3u,ShadowRayScalarLanes=4u;
-static const uint ShadowRayNodeMaximum=1u,ShadowRayNodeLinks=2u;
-static const uint ShadowRayTriangleUV01=3u,ShadowRayTriangleUV2=4u,ShadowRayTriangleMetadata=5u;
-static const uint ShadowRayMaterialOpacity=1u,ShadowRayMaterialCoverageWord=2u;
-uint4 ShadowRayLoad(uint address)
-{ uint width,height; ShadowRayScene.GetDimensions(width,height); width=max(width,1u); return ShadowRayScene.Load(int3(address%width,address/width,0)); }
-struct ShadowRayNode { float4 Minimum,Maximum; uint4 Links; };
-struct ShadowRayTriangle { float4 A,B,C,UVAB,UVC; uint4 Metadata; };
-struct ShadowRayMaterial { uint4 DiffuseAlpha,OpacityRed; float4 Coverage; };
-static const float ShadowRayPixelCenter=0.5;
-static const float ShadowRayFloatEpsilon=1.1920928955078125e-7;
-static const float ShadowRayEdgeError=(3*ShadowRayFloatEpsilon)/(1-3*ShadowRayFloatEpsilon);
-ShadowRayNode ShadowRayReadNode(uint index)
-{
-    uint base=ShadowRayLoad(ShadowRayOffsetsHeader).x+index*ShadowRayNodeSize;
-    ShadowRayNode result;
-    result.Minimum=asfloat(ShadowRayLoad(base));
-    result.Maximum=asfloat(ShadowRayLoad(base+1u));
-    result.Links=ShadowRayLoad(base+2u);
-    return result;
-}
-ShadowRayTriangle ShadowRayReadTriangle(uint index)
-{
-    uint base=ShadowRayLoad(ShadowRayOffsetsHeader).y+index*ShadowRayTriangleSize;
-    ShadowRayTriangle result;
-    result.A=asfloat(ShadowRayLoad(base));
-    result.B=asfloat(ShadowRayLoad(base+1u));
-    result.C=asfloat(ShadowRayLoad(base+2u));
-    result.UVAB=asfloat(ShadowRayLoad(base+3u));
-    result.UVC=asfloat(ShadowRayLoad(base+4u));
-    result.Metadata=ShadowRayLoad(base+5u);
-    return result;
-}
-ShadowRayMaterial ShadowRayReadMaterial(uint index)
-{
-    uint base=ShadowRayLoad(ShadowRayOffsetsHeader).z+index*ShadowRayMaterialSize;
-    ShadowRayMaterial result;
-    result.DiffuseAlpha=ShadowRayLoad(base);
-    result.OpacityRed=ShadowRayLoad(base+1u);
-    result.Coverage=asfloat(ShadowRayLoad(base+2u));
-    return result;
-}
-float ShadowRayScalar(uint index)
-{ uint4 value=ShadowRayLoad(ShadowRayLoad(ShadowRayOffsetsHeader).w+index/ShadowRayScalarLanes); return asfloat(value)[index%ShadowRayScalarLanes]; }
-float ShadowRayCoverage(uint4 image,float2 uv)
-{
-    if (image.w==0) return 1;
-    float2 texel=frac(float2(uv.x,-uv.y))*float2(image.yz)-ShadowRayPixelCenter;
-    uint2 a=uint2(texel.x<0 ? image.y-1 : uint(floor(texel.x)),texel.y<0 ? image.z-1 : uint(floor(texel.y)));
-    uint2 b=uint2(a.x+1==image.y ? 0 : a.x+1,a.y+1==image.z ? 0 : a.y+1);
-    float2 weight=frac(texel);
-    float top=lerp(ShadowRayScalar(image.x+a.y*image.y+a.x),ShadowRayScalar(image.x+a.y*image.y+b.x),weight.x);
-    float bottom=lerp(ShadowRayScalar(image.x+b.y*image.y+a.x),ShadowRayScalar(image.x+b.y*image.y+b.x),weight.x);
-    return lerp(top,bottom,weight.y);
-}
-bool ShadowRayBoxHit(ShadowRayNode node,float3 origin,float3 direction,float radius)
-{
-    float enter=0,leave=radius;
-    [unroll] for (uint axis=0;axis<3;++axis)
-    {
-        if (direction[axis]==0)
-        { if (origin[axis]<node.Minimum[axis] || origin[axis]>node.Maximum[axis]) return false; }
-        else
-        {
-            float a=(node.Minimum[axis]-origin[axis])/direction[axis],b=(node.Maximum[axis]-origin[axis])/direction[axis];
-            enter=max(enter,min(a,b)); leave=min(leave,max(a,b)); if (enter>leave) return false;
-        }
-    }
-    return true;
-}
-float ShadowRayEdge(float2 a,float2 b)
-{
-    precise float forward=a.x*b.y,backward=a.y*b.x;
-    precise float value=forward-backward;
-    return abs(value)<=ShadowRayEdgeError*(abs(forward)+abs(backward)) ? 0 : value;
-}
-bool ShadowRayTriangleHit(ShadowRayTriangle primitive,float3 origin,float3 direction,float radius,out float3 weights)
-{
-    weights=0;
-    uint z=abs(direction.x)>abs(direction.y) ? 0 : 1; if (abs(direction.z)>abs(direction[z])) z=2;
-    uint x=(z+1)%3,y=(x+1)%3;
-    float3 a=primitive.A.xyz-origin,b=primitive.B.xyz-origin,c=primitive.C.xyz-origin;
-    float2 shear=float2(direction[x],direction[y])/direction[z];
-    precise float2 pa=float2(a[x],a[y])-shear*a[z],pb=float2(b[x],b[y])-shear*b[z],pc=float2(c[x],c[y])-shear*c[z];
-    float3 edges=float3(ShadowRayEdge(pb,pc),ShadowRayEdge(pc,pa),ShadowRayEdge(pa,pb));
-    if (any(edges<0) && any(edges>0)) return false;
-    float area=edges.x+edges.y+edges.z; if (area==0) return false;
-    float distance=dot(edges,float3(a[z],b[z],c[z]))/(area*direction[z]);
-    if (!(distance>0 && distance<=radius)) return false;
-    weights=edges/area; return true;
-}
-bool ShadowRayOccluded(float3 origin,float3 direction,float radius)
-{
-    bool blocked=false;
-    uint nodeIndex=0;
-    [loop] while (nodeIndex<ShadowRayLoad(0u).y && !blocked)
-    {
-        ShadowRayNode node=ShadowRayReadNode(nodeIndex);
-        if (!ShadowRayBoxHit(node,origin,direction,radius)) { nodeIndex=node.Links.w; continue; }
-        if (node.Links.z==0) { nodeIndex=node.Links.x; continue; }
-        [loop] for (uint index=0;index<node.Links.z && !blocked;++index)
-        {
-            ShadowRayTriangle primitive=ShadowRayReadTriangle(node.Links.y+index);
-            if ((primitive.Metadata.w & ShadowRayCasterFlag)==0u) continue; float3 weights;
-            if (!ShadowRayTriangleHit(primitive,origin,direction,radius,weights)) continue;
-            ShadowRayMaterial material=ShadowRayReadMaterial(primitive.Metadata.x); if (material.Coverage.y<=0) { blocked=true; break; }
-            float2 uv=primitive.UVAB.xy*weights.x+primitive.UVAB.zw*weights.y+primitive.UVC.xy*weights.z;
-            float alpha=saturate(dot(weights,float3(primitive.A.w,primitive.B.w,primitive.C.w))*material.Coverage.x*
-                ShadowRayCoverage(material.DiffuseAlpha,uv)*ShadowRayCoverage(material.OpacityRed,uv));
-            if (alpha>=material.Coverage.y) { blocked=true; break; }
-        }
-        nodeIndex=node.Links.w;
-    }
-    return blocked;
-}
-static const float ShadowRayNormalFloor=1e-12,ShadowRayOriginRoundoff=8.0*1.1920928955078125e-7;
-bool ShadowRayEnabled() { return ShadowRayLoad(ShadowRayCountsHeader).x!=0u && ShadowRayLoad(ShadowRayLightHeader).y==ShadowRayImageABI; }
-float ShadowRayVisibility(float3 position,float3 normal,float3 towardLight)
-{
-    if (!ShadowRayEnabled()) return 1.0;
-    float4 parameters=asfloat(ShadowRayLoad(ShadowRayTraceHeader));
-    float scale=max(abs(towardLight.x),max(abs(towardLight.y),abs(towardLight.z)));
-    if (!(scale>0.0) || !(all(isfinite(float4(position,scale))))) return 1.0;
-    float3 scaled=towardLight/scale; float magnitude=length(scaled);
-    float3 direction=scaled/magnitude;
-    bool finiteEmitter=ShadowRayLoad(ShadowRayLightHeader).x!=0u;
-    float limit=finiteEmitter?min(scale*magnitude,parameters.z):parameters.z;
-    if (!(limit>parameters.y)) return 1.0;
-    float normalSquared=dot(normal,normal);
-    float3 unitNormal=normalSquared>ShadowRayNormalFloor?normal*rsqrt(normalSquared):0.0;
-    float roundoff=ShadowRayOriginRoundoff*max(abs(position.x),max(abs(position.y),abs(position.z)));
-    float3 normalOffset=unitNormal*max(parameters.x,roundoff);
-    if (finiteEmitter)
-    {
-        // Bias the origin while preserving the actual emitter endpoint.
-        float3 endpointVector=towardLight-normalOffset;
-        float endpointScale=max(abs(endpointVector.x),max(abs(endpointVector.y),abs(endpointVector.z)));
-        if (!(endpointScale>0.0)) return 1.0;
-        float3 endpointUnit=endpointVector/endpointScale;
-        float endpointMagnitude=length(endpointUnit);
-        direction=endpointUnit/endpointMagnitude;
-        limit=min(endpointScale*endpointMagnitude,parameters.z);
-    }
-    float3 origin=position+normalOffset+direction*parameters.y;
-    limit-=parameters.y;
-    if (!(limit>0.0)) return 1.0;
-    if (!(all(isfinite(origin)))) return 1.0;
-    float visibility=1.0;
-    if (ShadowRayOccluded(origin,direction,limit)) visibility=0.0;
-    return visibility;
-}
+#include "ShadowRayQuery.hlsli"
 
 #endif
 
-// Lumen froxel irradiance for transparent receivers. Real SH through band two;
-// XYZ interpolation is clamped within coefficient bands, never across them.
-cbuffer LumenTranslucentReceiver : register(b8)
-{
-    row_major float4x4 LumenVolumeCamera,LumenVolumeInverse;
-    uint4 LumenVolumeGrid;
-    float4 LumenVolumeDistribution,LumenVolumeAtlasSize;
-};
-Texture2D<float4> LumenVolumeImage : register(t19);
-SamplerState LumenVolumeSampler : register(s4);
-static const float LumenDielectricReflectance=0.04;
-float3 LumenTranslucentIrradiance(float3 worldPosition,float3 normal)
-{
-    if (LumenVolumeGrid.w==0) return 0;
-    float4 clip=mul(LumenVolumeCamera,float4(worldPosition,1));
-    if (clip.w<=LumenVolumeAtlasSize.z) return 0;
-    float3 ndc=clip.xyz/clip.w;
-    if (any(abs(ndc.xy)>1) || ndc.z<0 || ndc.z>1) return 0;
-    float4 nearH=mul(LumenVolumeInverse,float4(ndc.xy,0,1)),farH=mul(LumenVolumeInverse,float4(ndc.xy,1,1));
-    if (min(abs(nearH.w),abs(farH.w))<=LumenVolumeAtlasSize.z) return 0;
-    float3 nearPoint=nearH.xyz/nearH.w;
-    float extent=min(length(farH.xyz/farH.w-nearPoint),LumenVolumeDistribution.x);
-    float distance=length(worldPosition-nearPoint);
-    if (extent<=LumenVolumeAtlasSize.z || distance>extent) return 0;
-    float2 uv=float2(ndc.x+1,1-ndc.y)*0.5;
-    float3 cell=float3(uv*float2(LumenVolumeGrid.xy),pow(saturate(distance/extent),1/LumenVolumeDistribution.y)*LumenVolumeGrid.z)-0.5;
-    cell=clamp(cell,0,float3(LumenVolumeGrid.xyz)-1);
-    float lower=floor(cell.z),upper=min(lower+1,float(LumenVolumeGrid.z-1));
-    normal*=rsqrt(max(dot(normal,normal),LumenVolumeAtlasSize.w));
-    static const float SpherePi=3.14159265358979323846;
-    static const uint CoefficientCount=9;
-    float basis[CoefficientCount]={sqrt(1/(4*SpherePi)),sqrt(3/(4*SpherePi))*normal.y,sqrt(3/(4*SpherePi))*normal.z,sqrt(3/(4*SpherePi))*normal.x,
-        sqrt(15/(4*SpherePi))*normal.x*normal.y,sqrt(15/(4*SpherePi))*normal.y*normal.z,
-        sqrt(5/(16*SpherePi))*(3*normal.z*normal.z-1),sqrt(15/(4*SpherePi))*normal.x*normal.z,
-        sqrt(15/(16*SpherePi))*(normal.x*normal.x-normal.y*normal.y)};
-    float3 irradiance=0;
-
-    static const uint VolumeVisibilityBit=2;
-    if ((LumenVolumeGrid.w&VolumeVisibilityBit)!=0)
-    {
-        uint3 base=uint3(floor(cell)); float3 fraction=frac(cell);
-        // Keep the original trilinear mass. Rejected support spheres contribute
-        // no light, rather than renormalizing bright probes across an occluder.
-        [loop] for (uint corner=0;corner<8;++corner)
-        {
-            uint3 bit=uint3(corner&1,(corner>>1)&1,corner>>2),p=min(base+bit,LumenVolumeGrid.xyz-1);
-            float3 weights=float3(bit.x?fraction.x:1-fraction.x,bit.y?fraction.y:1-fraction.y,bit.z?fraction.z:1-fraction.z);
-            float weight=weights.x*weights.y*weights.z; if (weight<=0) continue;
-            uint row=p.z*LumenVolumeGrid.y+p.y; float support=LumenVolumeImage.Load(int3(p.x,row,0)).a; if (support<=0) continue;
-            float2 clipXY=float2(2*(float(p.x)+0.5)/LumenVolumeGrid.x-1,1-2*(float(p.y)+0.5)/LumenVolumeGrid.y);
-            float4 a=mul(LumenVolumeInverse,float4(clipXY,0,1)),b=mul(LumenVolumeInverse,float4(clipXY,1,1));
-            if (min(abs(a.w),abs(b.w))<=LumenVolumeAtlasSize.z) continue;
-            float3 start=a.xyz/a.w,axis=b.xyz/b.w-start; float span=length(axis);
-            if (!isfinite(span) || span<=LumenVolumeAtlasSize.z) continue;
-            float depth=pow((float(p.z)+0.5)/LumenVolumeGrid.z,LumenVolumeDistribution.y);
-            float3 probe=start+axis*(depth*min(span,LumenVolumeDistribution.x)/span);
-            float separation=length(worldPosition-probe); if (!isfinite(separation) || separation>support) continue;
-            [unroll] for (uint coefficient=0;coefficient<CoefficientCount;++coefficient)
-                irradiance+=weight*basis[coefficient]*LumenVolumeImage.Load(int3(p.x+coefficient*LumenVolumeGrid.x,row,0)).rgb;
-        }
-        return max(irradiance,0)*(LumenVolumeDistribution.z/(SpherePi*LumenVolumeDistribution.w));
-    }
-    [unroll] for (uint coefficient=0;coefficient<CoefficientCount;++coefficient)
-    {
-        float x=coefficient*LumenVolumeGrid.x+cell.x+0.5;
-        float2 a=float2(x,lower*LumenVolumeGrid.y+cell.y+0.5)/LumenVolumeAtlasSize.xy;
-        float2 b=float2(x,upper*LumenVolumeGrid.y+cell.y+0.5)/LumenVolumeAtlasSize.xy;
-        irradiance+=lerp(LumenVolumeImage.SampleLevel(LumenVolumeSampler,a,0).rgb,
-            LumenVolumeImage.SampleLevel(LumenVolumeSampler,b,0).rgb,frac(cell.z))*basis[coefficient];
-    }
-    return max(irradiance,0)*(LumenVolumeDistribution.z/(SpherePi*LumenVolumeDistribution.w));
-}
+#include "LumenTranslucentReceiver.hlsli"
 
 // Tiled deferred shading: G-buffer depth -> per-tile lists -> reconstructed lighting.
 // Captures and transparent geometry retain independent complete-light paths.
@@ -310,7 +208,13 @@ static const float HalfRadianceLimit = 65504.0, PixelCenter = 0.5;
 static const float MaximumMapFraction = 0.25;
 static const float SurfaceShadowStrength = 0.55;
 static const float MinimumCosine = 0.15, ConstantBias = 0.00035, SlopeBias = 0.00060, MaximumBias = 0.0045;
-struct Light { float4 PositionType; float4 DirectionIntensity; float4 ColorCastShadows; float4 AreaSize; };
+struct Light
+{
+    float4 PositionType;
+    float4 DirectionIntensity;
+    float4 ColorCastShadows;
+    float4 AreaSize;
+};
 cbuffer DrawConstants : register(b0)
 {
     row_major float4x4 World, NormalWorld, ViewProjection, LightViewProjection;
@@ -319,10 +223,11 @@ cbuffer DrawConstants : register(b0)
     uint4 TextureFlags;
     Light InlineLights[InlineLightCapacity];
     float4 ShadingParameters;
+    float4 CoatSheen, Anisotropy;
 };
 cbuffer ForwardLightConstants : register(b7)
 {
-    uint4 LightLayout; // full count, full shadow index (UINT_MAX = none), list mode, capacity
+    uint4 LightLayout;  // full count, full shadow index (UINT_MAX = none), list mode, capacity
     uint4 SurfaceTiles; // tile size, tiles X, viewport width, viewport height
 };
 StructuredBuffer<Light> SceneLights : register(t16);
@@ -334,8 +239,8 @@ cbuffer CascadedShadowConstants : register(b2)
     float4 CascadeFarDistances, CascadeBlendStarts, CascadeEyeDepthPlane, CascadeParameters, ShadowFiltering;
 };
 #if EVANS_TILED_DEFERRED_FILTER == FILTER_VSM
-Texture2D<float2> ShadowMap : register(t0);
-Texture2D<float2> CascadeMaps[CascadeCapacity] : register(t10);
+Texture2D<float4> ShadowMap : register(t0);
+Texture2D<float4> CascadeMaps[CascadeCapacity] : register(t10);
 cbuffer ShadowReceiverConstants : register(b5)
 {
     float4 DepthEncoding[MapCapacity];
@@ -358,30 +263,56 @@ Texture2D<float4> DiffuseMap : register(t1);
 Texture2D<float4> NormalMap : register(t2);
 Texture2D<float4> OpacityMap : register(t3);
 SamplerState SurfaceSampler : register(s0);
-cbuffer SurfaceFogConstants : register(b3)
-{
-    row_major float4x4 FogInverseViewProjection;
-    float4 FogMedium, FogSourceRadiance, FogViewportGrid;
-    uint4 FogOptions;
-};
-Texture2D<float4> FogAtlas : register(t14);
-SamplerState FogLinearClamp : register(s3);
+#include "SurfaceFog.hlsli"
 cbuffer WeightedTransparencyConstants : register(b4)
-{ float4 TransparencyWeights; uint4 TransparencyOptions; };
-cbuffer ContactReceiverConstants : register(b6) { uint4 ContactControl; };
+{
+    float4 TransparencyWeights;
+    uint4 TransparencyOptions;
+};
+cbuffer ContactReceiverConstants : register(b6)
+{
+    uint4 ContactControl;
+};
 Texture2DArray<float> ContactMask : register(t15);
 float ReadContact(float4 position, uint sampleIndex)
 {
     return ContactControl.x != 0 ? ContactMask.Load(int4(int2(position.xy), sampleIndex, 0)) : 1;
 }
 float ComposeContact(float primary, float contact)
-{ return lerp(1 - SurfaceShadowStrength, primary, contact); }
+{
+    return lerp(1 - SurfaceShadowStrength, primary, contact);
+}
 // Smooth finite support for inverse-square point and rectangle samples.
 // Karis' attenuation window; Filament, Punctual lights / Attenuation function.
+#ifndef EVANS_SPOT_CONE_WINDOW
+#define EVANS_SPOT_CONE_WINDOW
+// Smooth punctual cone attenuation; directions point from the emitter outward.
+float SpotConeWindow(float kind, float3 emission, float3 toLight, float2 cone)
+{
+    if (kind < 2.5 || kind > 3.5)
+    {
+        return 1.0;
+    }
+    float cosine = -dot(emission, toLight) * rsqrt(max(dot(emission, emission) * dot(toLight, toLight), 1.0e-20));
+    if (cone.x == cone.y)
+    {
+        return cosine >= cone.y ? 1.0 : 0.0;
+    }
+    float weight = clamp((cosine - cone.y) / (cone.x - cone.y), 0.0, 1.0);
+    return weight * weight;
+}
+#endif
+
 float LightRangeWindow(float3 toEmitter, float radius)
 {
-    if (radius <= 0.0f) return 1.0f;
-    if (any(abs(toEmitter) >= radius)) return 0.0f;
+    if (radius <= 0.0f)
+    {
+        return 1.0f;
+    }
+    if (any(abs(toEmitter) >= radius))
+    {
+        return 0.0f;
+    }
     float3 relative = toEmitter / radius;
     float distanceRatioSquared = dot(relative, relative);
     float window = saturate(1.0f - distanceRatioSquared * distanceRatioSquared);
@@ -389,62 +320,106 @@ float LightRangeWindow(float3 toEmitter, float radius)
 }
 
 float3 SafeNormal(float3 value, float3 fallback)
-{ float squared = dot(value, value); return squared > NormalEpsilon ? value * rsqrt(squared) : fallback; }
+{
+    float squared = dot(value, value);
+    return squared > NormalEpsilon ? value * rsqrt(squared) : fallback;
+}
 uint2 MapSize(uint map)
 {
     uint width = 1, height = 1;
-    if (map == 0) ShadowMap.GetDimensions(width, height);
-    else CascadeMaps[0].GetDimensions(width, height);
+    if (map == 0)
+    {
+        ShadowMap.GetDimensions(width, height);
+    }
+    else
+    {
+        CascadeMaps[0].GetDimensions(width, height);
+    }
     return uint2(width, height);
 }
 #if EVANS_TILED_DEFERRED_FILTER == FILTER_VSM
-float2 MomentsAt(uint map, int2 pixel, uint2 size)
+float4 MomentsAt(uint map, int2 pixel, uint2 size)
 {
-    if (any(pixel < 0) || any(pixel >= int2(size))) return float2(1, 1);
+    if (any(pixel < 0) || any(pixel >= int2(size)))
+    {
+        return float4(1, 1, 1, 1);
+    }
     // Literal resource indices preserve the SM5 texture-array contract.
-    if (map == 0) return ShadowMap.Load(int3(pixel, 0));
-    if (map == 1) return CascadeMaps[0].Load(int3(pixel, 0));
-    if (map == 2) return CascadeMaps[1].Load(int3(pixel, 0));
-    if (map == 3) return CascadeMaps[2].Load(int3(pixel, 0));
+    if (map == 0)
+    {
+        return ShadowMap.Load(int3(pixel, 0));
+    }
+    if (map == 1)
+    {
+        return CascadeMaps[0].Load(int3(pixel, 0));
+    }
+    if (map == 2)
+    {
+        return CascadeMaps[1].Load(int3(pixel, 0));
+    }
+    if (map == 3)
+    {
+        return CascadeMaps[2].Load(int3(pixel, 0));
+    }
     return CascadeMaps[3].Load(int3(pixel, 0));
 }
-float2 BilinearMoments(uint map, float2 uv)
+float4 BilinearMoments(uint map, float2 uv)
 {
     uint2 size = MapSize(map);
     float2 texel = uv * size - PixelCenter;
-    int2 base = int2(floor(texel)); float2 weight = frac(texel);
-    float2 top = lerp(MomentsAt(map, base, size), MomentsAt(map, base + int2(1, 0), size), weight.x);
-    float2 bottom = lerp(MomentsAt(map, base + int2(0, 1), size), MomentsAt(map, base + int2(1, 1), size), weight.x);
+    int2 base = int2(floor(texel));
+    float2 weight = frac(texel);
+    float4 top = lerp(MomentsAt(map, base, size), MomentsAt(map, base + int2(1, 0), size), weight.x);
+    float4 bottom = lerp(MomentsAt(map, base + int2(0, 1), size), MomentsAt(map, base + int2(1, 1), size), weight.x);
     return lerp(top, bottom, weight.y);
 }
 float MapVisibility(uint map, float4 clip, float bias)
 {
-    if ((MomentControl.x & (1u << map)) == 0 || clip.w <= ProjectionEpsilon) return 1;
+    if ((MomentControl.x & (1u << map)) == 0 || clip.w <= ProjectionEpsilon)
+    {
+        return 1;
+    }
     float3 projected = clip.xyz / clip.w;
     float2 uv = projected.xy * float2(0.5, -0.5) + 0.5;
-    if (any(uv < 0) || any(uv > 1) || projected.z < 0 || projected.z > 1) return 1;
+    if (any(uv < 0) || any(uv > 1) || projected.z < 0 || projected.z > 1)
+    {
+        return 1;
+    }
     float linearDepth = dot(float3(clip.zw, 1), DepthEncoding[map].xyz);
-    float2 moments = BilinearMoments(map, uv);
-    float distanceBeyondMean = linearDepth - bias - moments.x;
-    if (distanceBeyondMean <= 0) return 1;
-    float variance = max(moments.y - moments.x * moments.x, MomentParameters.x);
-    float upperBound = variance / (variance + distanceBeyondMean * distanceBeyondMean);
-    // This artistic remap suppresses bleeding but forfeits the upper-bound guarantee.
-    return saturate((upperBound - MomentParameters.y) / (1 - MomentParameters.y));
+    float4 moments = BilinearMoments(map, uv);
+    return MomentShadowVisibility(moments, linearDepth - bias, MomentParameters.x, MomentParameters.y,
+                                  DepthEncoding[map].w);
 }
 #elif EVANS_TILED_DEFERRED_FILTER == FILTER_PCSS
 float DepthAt(uint map, int2 pixel, uint2 size)
 {
-    if (any(pixel < 0) || any(pixel >= int2(size))) return 1;
+    if (any(pixel < 0) || any(pixel >= int2(size)))
+    {
+        return 1;
+    }
     // SM5 resource arrays require literal indices. Map zero is the single map.
-    if (map == 0) return ShadowMap.Load(int3(pixel, 0));
-    if (map == 1) return CascadeMaps[0].Load(int3(pixel, 0));
-    if (map == 2) return CascadeMaps[1].Load(int3(pixel, 0));
-    if (map == 3) return CascadeMaps[2].Load(int3(pixel, 0));
+    if (map == 0)
+    {
+        return ShadowMap.Load(int3(pixel, 0));
+    }
+    if (map == 1)
+    {
+        return CascadeMaps[0].Load(int3(pixel, 0));
+    }
+    if (map == 2)
+    {
+        return CascadeMaps[1].Load(int3(pixel, 0));
+    }
+    if (map == 3)
+    {
+        return CascadeMaps[2].Load(int3(pixel, 0));
+    }
     return CascadeMaps[3].Load(int3(pixel, 0));
 }
 float LinearDistance(float depth, float4 metric)
-{ return metric.x > 0 ? rcp((1 - depth) / metric.x + depth / metric.y) : depth * metric.y; }
+{
+    return metric.x > 0 ? rcp((1 - depth) / metric.x + depth / metric.y) : depth * metric.y;
+}
 float2 DiskPoint(uint index, uint count)
 {
     const float GoldenAngle = Pi * (3 - sqrt(5.0));
@@ -461,7 +436,8 @@ float2 BoundedRadius(float worldRadius, float4 metric, uint2 size, float budget)
 float FilterComparison(uint map, float2 uv, uint2 size, float receiver)
 {
     float2 texel = uv * size - PixelCenter;
-    int2 base = int2(floor(texel)); float2 weight = frac(texel);
+    int2 base = int2(floor(texel));
+    float2 weight = frac(texel);
     float a = DepthAt(map, base, size) >= receiver;
     float b = DepthAt(map, base + int2(1, 0), size) >= receiver;
     float c = DepthAt(map, base + int2(0, 1), size) >= receiver;
@@ -470,33 +446,50 @@ float FilterComparison(uint map, float2 uv, uint2 size, float receiver)
 }
 float MapVisibility(uint map, float4 clip, float bias)
 {
-    if ((SamplesAndMaps.z & (1u << map)) == 0 || clip.w <= ProjectionEpsilon) return 1;
+    if ((SamplesAndMaps.z & (1u << map)) == 0 || clip.w <= ProjectionEpsilon)
+    {
+        return 1;
+    }
     float3 projected = clip.xyz / clip.w;
     float2 uv = projected.xy * float2(0.5, -0.5) + 0.5;
-    if (any(uv < 0) || any(uv > 1) || projected.z < 0 || projected.z > 1) return 1;
+    if (any(uv < 0) || any(uv > 1) || projected.z < 0 || projected.z > 1)
+    {
+        return 1;
+    }
     uint2 size = MapSize(map);
     float4 metric = ProjectionMetrics[map];
     float comparison = projected.z - bias;
     float emitter = metric.x > 0 ? EmitterAndLimits.x : EmitterAndLimits.y;
-    if (emitter == 0) return DepthAt(map, int2(floor(uv * size)), size) >= comparison;
+    if (emitter == 0)
+    {
+        return DepthAt(map, int2(floor(uv * size)), size) >= comparison;
+    }
     float receiver = LinearDistance(projected.z, metric);
     float searchWorld = metric.x > 0 ? emitter * (receiver - metric.x) / receiver : emitter * receiver;
     float2 search = BoundedRadius(searchWorld, metric, size, EmitterAndLimits.z);
-    float blockerSum = 0; uint blockers = 0;
+    float blockerSum = 0;
+    uint blockers = 0;
     [loop] for (uint sampleIndex = 0; sampleIndex < SamplesAndMaps.x; ++sampleIndex)
     {
         float2 sampleUV = uv + DiskPoint(sampleIndex, SamplesAndMaps.x) * search;
         float depth = DepthAt(map, int2(floor(sampleUV * size)), size);
-        if (depth < comparison) { blockerSum += LinearDistance(depth, metric); ++blockers; }
+        if (depth < comparison)
+        {
+            blockerSum += LinearDistance(depth, metric);
+            ++blockers;
+        }
     }
-    if (blockers == 0) return 1;
+    if (blockers == 0)
+    {
+        return 1;
+    }
     float meanBlocker = blockerSum / blockers;
     float gap = max(receiver - meanBlocker, 0);
     float penumbra = metric.x > 0 ? emitter * gap / meanBlocker * metric.x / receiver : emitter * gap;
     float2 radius = BoundedRadius(penumbra, metric, size, EmitterAndLimits.w);
     float visibility = 0;
-    [loop] for (uint filterIndex = 0; filterIndex < SamplesAndMaps.y; ++filterIndex)
-        visibility += FilterComparison(map, uv + DiskPoint(filterIndex, SamplesAndMaps.y) * radius, size, comparison);
+    [loop] for (uint filterIndex = 0; filterIndex < SamplesAndMaps.y; ++filterIndex) visibility +=
+        FilterComparison(map, uv + DiskPoint(filterIndex, SamplesAndMaps.y) * radius, size, comparison);
     return visibility / SamplesAndMaps.y;
 }
 #else
@@ -504,40 +497,69 @@ float DepthAt(uint map, int2 pixel, uint2 size)
 {
     const int2 clampedPixel = clamp(pixel, 0, int2(size) - 1);
     float depth = 1;
-    if (map == 0) depth = ShadowMap.Load(int3(clampedPixel, 0));
-    else if (map == 1) depth = CascadeMaps[0].Load(int3(clampedPixel, 0));
-    else if (map == 2) depth = CascadeMaps[1].Load(int3(clampedPixel, 0));
-    else if (map == 3) depth = CascadeMaps[2].Load(int3(clampedPixel, 0));
-    else depth = CascadeMaps[3].Load(int3(clampedPixel, 0));
+    if (map == 0)
+    {
+        depth = ShadowMap.Load(int3(clampedPixel, 0));
+    }
+    else if (map == 1)
+    {
+        depth = CascadeMaps[0].Load(int3(clampedPixel, 0));
+    }
+    else if (map == 2)
+    {
+        depth = CascadeMaps[1].Load(int3(clampedPixel, 0));
+    }
+    else if (map == 3)
+    {
+        depth = CascadeMaps[2].Load(int3(clampedPixel, 0));
+    }
+    else
+    {
+        depth = CascadeMaps[3].Load(int3(clampedPixel, 0));
+    }
     return depth;
 }
 float MapVisibility(uint map, float4 clip, float bias)
 {
-    if (clip.w <= ProjectionEpsilon) return 1;
+    if (clip.w <= ProjectionEpsilon)
+    {
+        return 1;
+    }
     float3 projected = clip.xyz / clip.w;
     float2 uv = projected.xy * float2(0.5, -0.5) + 0.5;
-    if (any(uv < 0) || any(uv > 1) || projected.z < 0 || projected.z > 1) return 1;
-    uint2 size = MapSize(map); float receiver = projected.z - bias;
-    if (ShadowFiltering.x == 0) return DepthAt(map, int2(floor(uv * size)), size) >= receiver;
+    if (any(uv < 0) || any(uv > 1) || projected.z < 0 || projected.z > 1)
+    {
+        return 1;
+    }
+    uint2 size = MapSize(map);
+    float receiver = projected.z - bias;
+    if (ShadowFiltering.x == 0)
+    {
+        return DepthAt(map, int2(floor(uv * size)), size) >= receiver;
+    }
     float2 texel = uv * size - PixelCenter, weight = frac(texel);
-    int2 base = int2(floor(texel)); float visibility = 0;
-    [loop] for (int y = -int(ShadowFiltering.x); y <= int(ShadowFiltering.x); ++y)
-        [loop] for (int x = -int(ShadowFiltering.x); x <= int(ShadowFiltering.x); ++x)
-        {
-            int2 p = base + int2(x, y);
-            float a = DepthAt(map, p, size) >= receiver;
-            float b = DepthAt(map, p + int2(1, 0), size) >= receiver;
-            float c = DepthAt(map, p + int2(0, 1), size) >= receiver;
-            float d = DepthAt(map, p + 1, size) >= receiver;
-            visibility += lerp(lerp(a, b, weight.x), lerp(c, d, weight.x), weight.y);
-        }
+    int2 base = int2(floor(texel));
+    float visibility = 0;
+    [loop] for (int y = -int(ShadowFiltering.x); y <= int(ShadowFiltering.x);
+                ++y)[loop] for (int x = -int(ShadowFiltering.x); x <= int(ShadowFiltering.x); ++x)
+    {
+        int2 p = base + int2(x, y);
+        float a = DepthAt(map, p, size) >= receiver;
+        float b = DepthAt(map, p + int2(1, 0), size) >= receiver;
+        float c = DepthAt(map, p + int2(0, 1), size) >= receiver;
+        float d = DepthAt(map, p + 1, size) >= receiver;
+        visibility += lerp(lerp(a, b, weight.x), lerp(c, d, weight.x), weight.y);
+    }
     return visibility / ShadowFiltering.y;
 }
 #endif
 float PrimaryVisibility(float3 world, float bias, bool cascades)
 {
     float result = 1;
-    if (!cascades) result = MapVisibility(0, mul(LightViewProjection, float4(world, 1)), bias);
+    if (!cascades)
+    {
+        result = MapVisibility(0, mul(LightViewProjection, float4(world, 1)), bias);
+    }
     else
     {
         float eyeDistance = dot(CascadeEyeDepthPlane, float4(world, 1));
@@ -545,14 +567,17 @@ float PrimaryVisibility(float3 world, float bias, bool cascades)
         if (eyeDistance >= CascadeParameters.x && eyeDistance <= CascadeParameters.y)
         {
             uint cascade = 0;
-            [loop] while (cascade + 1 < count && eyeDistance > CascadeFarDistances[cascade]) ++cascade;
+            [loop] while (cascade + 1 < count && eyeDistance > CascadeFarDistances[cascade])++ cascade;
             result = MapVisibility(cascade + 1, mul(CascadeLightViewProjection[cascade], float4(world, 1)), bias);
             float interval = CascadeFarDistances[cascade] - CascadeBlendStarts[cascade];
             if (interval > 0 && eyeDistance >= CascadeBlendStarts[cascade])
             {
                 float next = 1;
-                if (cascade + 1 < count) next = MapVisibility(cascade + 2,
-                    mul(CascadeLightViewProjection[cascade + 1], float4(world, 1)), bias);
+                if (cascade + 1 < count)
+                {
+                    next = MapVisibility(cascade + 2, mul(CascadeLightViewProjection[cascade + 1], float4(world, 1)),
+                                         bias);
+                }
                 result = lerp(result, next, saturate((eyeDistance - CascadeBlendStarts[cascade]) / interval));
             }
         }
@@ -563,109 +588,40 @@ float PrimaryVisibility(float3 world, float bias, bool cascades)
 // Virtual-map receiver ABI reuses the mutually exclusive cascade block:
 // Far = logical resolution/page side/mips/directory width; Blend = atlas extent/
 // columns/directory denominator. Every PCF corner resolves its own ancestor.
-static const uint VirtualPageBorder = 1;
-static const float VirtualTexelCenter = 0.5f;
-float2 VirtualDepth(float2 uv, uint requestedMip)
-{
-    uint4 logical = uint4(CascadeFarDistances), physical = uint4(CascadeBlendStarts);
-    uint side = logical.x / logical.y, base = 0;
-    [loop] for (uint mip = 0; mip < logical.z; ++mip)
-    {
-        if (mip >= requestedMip)
-        {
-            uint2 pixel = min(uint2(uv * (side * logical.y)), side * logical.y - 1);
-            uint2 page = pixel / logical.y;
-            uint address = base + page.y * side + page.x;
-            uint entry = uint(round(CascadeMaps[1].Load(int3(address % logical.w, address / logical.w, 0)).x * physical.w));
-            if (entry != 0)
-            {
-                uint slot = entry - 1, stride = logical.y + VirtualPageBorder * 2;
-                uint2 tile = uint2(slot % physical.z, slot / physical.z) * stride;
-                return float2(CascadeMaps[0].Load(int3(tile + VirtualPageBorder + pixel % logical.y, 0)).x, mip);
-            }
-        }
-        base += side * side; side /= 2;
-    }
-    return float2(1, logical.z - 1);
-}
-// Compare receiver and caster at the same resolved virtual texel center.
-// The actual ancestor mip is essential when detail pages are not resident.
-float2 VirtualReceiverGradient(float2 uv, float depth)
-{
-    float2 x = ddx(uv), y = ddy(uv);
-    float zx = ddx(depth), zy = ddy(depth);
-    float determinant = x.x * y.y - x.y * y.x;
-    float scale = max(dot(x, x) * dot(y, y), 1.0e-30);
-    if (determinant * determinant <= scale * 1.0e-12) return float2(0.0, 0.0);
-    return float2(y.y * zx - x.y * zy, x.x * zy - y.x * zx) / determinant;
-}
-float VirtualReceiverAt(float2 sampleUv, uint actualMip, float2 receiverUv, float receiver, float2 gradient)
-{
-    float resolution = float(uint(CascadeFarDistances.x) >> actualMip);
-    float2 pixel = clamp(floor(sampleUv * resolution), float2(0.0, 0.0), float2(resolution - 1.0, resolution - 1.0));
-    float2 center = (pixel + float2(0.5, 0.5)) / resolution;
-    // Depth one is also the empty atlas value; extrapolation beyond the far plane must remain lit.
-    return min(1.0, receiver + dot(center - receiverUv, gradient));
-}
-float VirtualCompare(int2 pixel, uint mip, float2 receiverUv, float receiver, float2 gradient)
-{
-    uint resolution = uint(CascadeFarDistances.x) >> mip;
-    float2 uv = (float2(clamp(pixel, int2(0, 0), int2(int(resolution) - 1, int(resolution) - 1))) + float2(0.5, 0.5)) / float(resolution);
-    float2 stored = VirtualDepth(uv, mip);
-    return VirtualReceiverAt(uv, uint(stored.y), receiverUv, receiver, gradient) <= stored.x ? 1.0 : 0.0;
-}
-float VirtualVisibility(float3 position, float bias, float3 receiverData)
-{
-    float4 light = mul(CascadeLightViewProjection[0], float4(position, 1.0));
-    float3 projected = light.xyz / max(light.w, CascadeEyeDepthPlane.w);
-    float2 uv = float2(projected.x, -projected.y) * 0.5 + float2(0.5, 0.5);
-    float2 gradient = receiverData.xy;
-    uint mip = uint(receiverData.z);
-    if (light.w <= CascadeEyeDepthPlane.w || any(uv < 0.0) || any(uv > 1.0) || projected.z < 0.0 || projected.z > 1.0) return 1.0;
-    float2 stored = VirtualDepth(uv, mip);
-    float receiver = projected.z - bias;
-    if (ShadowFiltering.x == 0.0)
-        return VirtualReceiverAt(uv, uint(stored.y), uv, receiver, gradient) <= stored.x ? 1.0 : 0.0;
-    mip = uint(stored.y);
-    float2 texel = uv * float(uint(CascadeFarDistances.x) >> mip) - float2(0.5, 0.5);
-    int2 first = int2(floor(texel)); float2 weight = frac(texel); float visible = 0.0;
-    for (int y = -int(ShadowFiltering.x); y <= int(ShadowFiltering.x); ++y)
-        for (int x = -int(ShadowFiltering.x); x <= int(ShadowFiltering.x); ++x)
-        {
-            int2 p = first + int2(x, y);
-            float a = VirtualCompare(p, mip, uv, receiver, gradient);
-            float b = VirtualCompare(p + int2(1, 0), mip, uv, receiver, gradient);
-            float c = VirtualCompare(p + int2(0, 1), mip, uv, receiver, gradient);
-            float d = VirtualCompare(p + int2(1, 1), mip, uv, receiver, gradient);
-            visible += lerp(lerp(a, b, weight.x), lerp(c, d, weight.x), weight.y);
-        }
-    return visible / ShadowFiltering.y;
-}
-
-
+#define EVANS_VIRTUAL_RECEIVER_DATA 1
+#include "VirtualShadowReceiver.hlsli"
+#undef EVANS_VIRTUAL_RECEIVER_DATA
 
 // Resolve the receiver plane before entering a varying light-list loop.
 float3 VirtualReceiverData(float3 world)
 {
-    if (ShadowFiltering.z == 0) return float3(0.0, 0.0, 0.0);
+    if (ShadowFiltering.z == 0)
+    {
+        return float3(0.0, 0.0, 0.0);
+    }
     float4 light = mul(CascadeLightViewProjection[0], float4(world, 1));
     float2 uv = light.xy / max(light.w, CascadeEyeDepthPlane.w) * float2(0.5, -0.5);
-    float footprint = max(length(ddx(uv) * CascadeEyeDepthPlane.y), length(ddy(uv) * CascadeEyeDepthPlane.z)) * CascadeFarDistances.x;
-    return float3(VirtualReceiverGradient(uv, light.z / max(light.w, CascadeEyeDepthPlane.w)), clamp(floor(log2(max(1, footprint)) + CascadeEyeDepthPlane.x), 0, CascadeFarDistances.z - 1));
+    float footprint =
+        max(length(ddx(uv) * CascadeEyeDepthPlane.y), length(ddy(uv) * CascadeEyeDepthPlane.z)) * CascadeFarDistances.x;
+    return float3(VirtualReceiverGradient(uv, light.z / max(light.w, CascadeEyeDepthPlane.w)),
+                  clamp(floor(log2(max(1, footprint)) + CascadeEyeDepthPlane.x), 0, CascadeFarDistances.z - 1));
 }
 
 float SurfaceVisibility(float3 world, float3 normal, float3 toLight, float3 receiverData)
 {
-    float result=1.0;
-    if (ShadowRayEnabled()) result=1.0-SurfaceShadowStrength*(1.0-ShadowRayVisibility(world,normal,toLight));
+    float result = 1.0;
+    if (ShadowRayEnabled())
+    {
+        result = 1.0 - SurfaceShadowStrength * (1.0 - ShadowRayVisibility(world, normal, toLight));
+    }
     else
     {
-    float cosine = max(dot(SafeNormal(normal, float3(0, 1, 0)), SafeNormal(toLight, float3(0, 1, 0))), 0);
-    float slope = sqrt(max(1 - cosine * cosine, 0)) / max(cosine, MinimumCosine);
-    float bias = min(ConstantBias + SlopeBias * slope, MaximumBias);
-    float visibility = ShadowFiltering.z != 0 ? VirtualVisibility(world, bias, receiverData) : PrimaryVisibility(world, bias, CascadeParameters.z > 0);
-    result = 1 - SurfaceShadowStrength * (1 - visibility);
-
+        float cosine = max(dot(SafeNormal(normal, float3(0, 1, 0)), SafeNormal(toLight, float3(0, 1, 0))), 0);
+        float slope = sqrt(max(1 - cosine * cosine, 0)) / max(cosine, MinimumCosine);
+        float bias = min(ConstantBias + SlopeBias * slope, MaximumBias);
+        float visibility = ShadowFiltering.z != 0 ? VirtualVisibility(world, bias, receiverData)
+                                                  : PrimaryVisibility(world, bias, CascadeParameters.z > 0);
+        result = 1 - SurfaceShadowStrength * (1 - visibility);
     }
     return result;
 }
@@ -682,7 +638,10 @@ float3 LightSample(MaterialSurface surface, float3 toLight, float3 radiance)
     const float BrdfEpsilon = 1.0e-6, DistributionEpsilon = 1.0e-12, FresnelExponent = 5;
     const float MinimumBands = 2;
     const float MaximumBands = 16;
-    if (surface.Model <= ShadingFlat && dot(toLight, toLight) <= NormalEpsilon) return 0;
+    if (surface.Model <= ShadingFlat && dot(toLight, toLight) <= NormalEpsilon)
+    {
+        return 0;
+    }
     float3 direction = SafeNormal(toLight, surface.Normal);
     float noL = saturate(dot(surface.Normal, direction));
     float3 halfway = SafeNormal(direction + surface.View, surface.Normal);
@@ -701,8 +660,17 @@ float3 LightSample(MaterialSurface surface, float3 toLight, float3 radiance)
             float smithL = 2 * noL / max(noL + sqrt(alphaSquared + (1 - alphaSquared) * noL * noL), BrdfEpsilon);
             float3 f0 = lerp(DielectricReflectance.xxx, saturate(surface.Diffuse), surface.Metallic);
             float3 fresnel = f0 + (1 - f0) * pow(1 - voH, FresnelExponent);
-            result = radiance * noL * (surface.Diffuse * (1 - fresnel) * (1 - surface.Metallic) / Pi +
-                distribution * smithV * smithL * fresnel / max(4 * noV * noL, BrdfEpsilon));
+            if (UsesSurfaceLobes())
+            {
+                LobeResponse layers =
+                    EvaluateSurfaceLobes(surface.Normal, surface.View, direction, surface.Diffuse, f0,
+                                         surface.Roughness, surface.Metallic, PixelCoatSheen, PixelAnisotropy);
+                return radiance * noL * (surface.Diffuse * layers.Diffuse + layers.Specular);
+            }
+            result = radiance * noL *
+                     (surface.Diffuse * (1 - fresnel) * (1 - surface.Metallic) / Pi +
+                      distribution * smithV * smithL * (fresnel * MicrofacetEnergyCompensation(f0, noV, roughness)) /
+                          max(4 * noV * noL, BrdfEpsilon));
         }
     }
     else
@@ -711,30 +679,55 @@ float3 LightSample(MaterialSurface surface, float3 toLight, float3 radiance)
         if (surface.Model == ShadingToon)
         {
             float bands = clamp(round(surface.Bands), MinimumBands, MaximumBands);
-            result = radiance * (surface.Diffuse * ToonResponse(noL, bands) + surface.Specular * ToonHighlight(specular));
+            result =
+                radiance * (surface.Diffuse * ToonResponse(noL, bands) + surface.Specular * ToonHighlight(specular));
         }
-        else result = radiance * (surface.Diffuse * noL + surface.Specular * specular);
+        else
+        {
+            result = radiance * (surface.Diffuse * noL + surface.Specular * specular);
+        }
     }
     return result;
 }
+#include "LTCAreaLight.hlsli"
+
 float3 SceneLight(MaterialSurface surface, uint index, bool shadows, int shadowIndex, float contactVisibility)
 {
     const float DistanceEpsilon = 1.0e-6, ParallelThreshold = 0.999;
     const int AreaSamplesPerAxis = 2;
     const float AreaSampleOffset = 0.25, AreaSampleWeight = 0.25;
-    Light light = SceneLights[index]; uint type = uint(light.PositionType.w + 0.5);
-    float3 shadowDirection = type == DirectionalLight ? light.DirectionIntensity.xyz : light.PositionType.xyz - surface.Position;
-    float visibility = shadows && int(index) == shadowIndex && light.ColorCastShadows.w > 0.5 ?
-        SurfaceVisibility(surface.Position, surface.Normal, shadowDirection, surface.VirtualReceiver) : 1;
+    Light light = SceneLights[index];
+    uint type = uint(light.PositionType.w + 0.5);
+    float3 shadowDirection =
+        type == DirectionalLight ? light.DirectionIntensity.xyz : light.PositionType.xyz - surface.Position;
+    float visibility =
+        shadows && int(index) == shadowIndex && light.ColorCastShadows.w > 0.5
+            ? SurfaceVisibility(surface.Position, surface.Normal, shadowDirection, surface.VirtualReceiver)
+            : 1;
+    if (light.ColorCastShadows.w > 1.5)
+    {
+        visibility = AtlasSurfaceVisibility(ShadowMap, light.ColorCastShadows.w, surface.Position, surface.Normal,
+                                            shadowDirection, shadows);
+    }
     if (int(index) == shadowIndex && light.ColorCastShadows.w > 0.5)
+    {
         visibility = ComposeContact(visibility, contactVisibility);
+    }
     float3 radiance = max(light.ColorCastShadows.rgb, 0) * max(light.DirectionIntensity.w, 0) * visibility;
     float3 contribution = 0;
-    if (type == DirectionalLight) contribution = LightSample(surface, light.DirectionIntensity.xyz, radiance);
-    else if (type == PointLight)
+    if (type == DirectionalLight)
+    {
+        contribution = LightSample(surface, light.DirectionIntensity.xyz, radiance);
+    }
+    else if ((type == PointLight || int(type) == 3))
     {
         float3 delta = light.PositionType.xyz - surface.Position;
-        contribution = LightSample(surface, delta, radiance * LightRangeWindow(delta, light.AreaSize.z) / max(dot(delta, delta), DistanceEpsilon));
+        contribution = LightSample(
+            surface, delta,
+            radiance *
+                (LightRangeWindow(delta, light.AreaSize.z) *
+                 SpotConeWindow(light.PositionType.w, light.DirectionIntensity.xyz, delta, light.AreaSize.xy)) /
+                max(dot(delta, delta), DistanceEpsilon));
     }
     else
     {
@@ -745,27 +738,57 @@ float3 SceneLight(MaterialSurface surface, uint index, bool shadows, int shadowI
         // Area-to-solid-angle Jacobian: dA * emitterCosine / distanceSquared.
         const float MinimumEmitterGrid = 2.0, MaximumEmitterGrid = 16.0;
         const float EmitterStratumCenter = 0.5;
-        bool physicalEmitter = light.AreaSize.w > 0.0;
-        int emitterGrid = physicalEmitter ? int(clamp(light.AreaSize.w, MinimumEmitterGrid, MaximumEmitterGrid)) : AreaSamplesPerAxis;
-        float emitterSampleWeight = (physicalEmitter ? abs(light.AreaSize.x * light.AreaSize.y) : 1.0) / float(emitterGrid * emitterGrid);
-        [loop] for (int y = 0; y < emitterGrid; ++y)
-            [loop] for (int x = 0; x < emitterGrid; ++x)
+        if (surface.Model == 3 && light.AreaSize.w > 0.0 && !UsesSurfaceLobes() && frac(light.AreaSize.w) > 0.25)
+        {
+            float3 ltcDiffuse, ltcSpecular;
+            LTCEvaluate(light.PositionType.xyz - surface.Position, emission, tangent * (0.5 * light.AreaSize.x),
+                        bitangent * (0.5 * light.AreaSize.y), surface.Normal, surface.View, surface.Roughness,
+                        surface.Metallic, lerp(saturate(surface.Specular), saturate(surface.Diffuse), surface.Metallic),
+                        ltcDiffuse, ltcSpecular);
+            contribution = radiance * LightRangeWindow(light.PositionType.xyz - surface.Position, light.AreaSize.z) *
+                           (surface.Diffuse * ltcDiffuse + ltcSpecular);
+        }
+        else
+        {
+            bool physicalEmitter = light.AreaSize.w > 0.0;
+            int emitterGrid = physicalEmitter ? int(clamp(light.AreaSize.w, MinimumEmitterGrid, MaximumEmitterGrid))
+                                              : AreaSamplesPerAxis;
+            float emitterSampleWeight =
+                (physicalEmitter ? abs(light.AreaSize.x * light.AreaSize.y) : 1.0) / float(emitterGrid * emitterGrid);
+            [loop] for (int y = 0; y < emitterGrid; ++y)[loop] for (int x = 0; x < emitterGrid; ++x)
             {
-                float2 offset = float2(((float(x) + EmitterStratumCenter) / float(emitterGrid) - EmitterStratumCenter), ((float(y) + EmitterStratumCenter) / float(emitterGrid) - EmitterStratumCenter));
-                float3 delta = light.PositionType.xyz + tangent * offset.x * light.AreaSize.x + bitangent * offset.y * light.AreaSize.y - surface.Position;
+                float2 offset = float2(((float(x) + EmitterStratumCenter) / float(emitterGrid) - EmitterStratumCenter),
+                                       ((float(y) + EmitterStratumCenter) / float(emitterGrid) - EmitterStratumCenter));
+                float3 delta = light.PositionType.xyz + tangent * offset.x * light.AreaSize.x +
+                               bitangent * offset.y * light.AreaSize.y - surface.Position;
                 float distanceSquared = max(dot(delta, delta), DistanceEpsilon);
                 float emitterCosine = max(dot(emission, -delta * rsqrt(distanceSquared)), 0);
-                contribution += LightSample(surface, delta, radiance * emitterCosine * emitterSampleWeight * LightRangeWindow(delta, light.AreaSize.z) / distanceSquared);
+                contribution += LightSample(
+                    surface, delta,
+                    radiance * emitterCosine * emitterSampleWeight *
+                        (LightRangeWindow(delta, light.AreaSize.z) *
+                         SpotConeWindow(light.PositionType.w, light.DirectionIntensity.xyz, delta, light.AreaSize.xy)) /
+                        distanceSquared);
             }
+        }
     }
     return contribution;
 }
-struct MeshVertex { float3 Position : POSITION; float3 Normal : NORMAL; float4 Color : COLOR0; float2 TexCoord : TEXCOORD0; };
+struct MeshVertex
+{
+    float3 Position : POSITION;
+    float3 Normal : NORMAL;
+    float4 Color : COLOR0;
+    float2 TexCoord : TEXCOORD0;
+};
 struct SurfaceVertex
 {
     precise float4 Position : SV_POSITION;
-    float3 WorldPosition : TEXCOORD0; float3 Normal : TEXCOORD1;
-    float4 Color : COLOR0; float4 LightPosition : TEXCOORD2; float2 TexCoord : TEXCOORD3;
+    float3 WorldPosition : TEXCOORD0;
+    float3 Normal : TEXCOORD1;
+    float4 Color : COLOR0;
+    float4 LightPosition : TEXCOORD2;
+    float2 TexCoord : TEXCOORD3;
 };
 float3 SurfaceNormal(SurfaceVertex input, bool front)
 {
@@ -774,71 +797,53 @@ float3 SurfaceNormal(SurfaceVertex input, bool front)
     if (TextureFlags.w == ShadingFlat)
     {
         normal = SafeNormal(cross(ddx(input.WorldPosition), ddy(input.WorldPosition)), normal);
-        if (dot(normal, input.Normal) < 0) normal = -normal;
+        if (dot(normal, input.Normal) < 0)
+        {
+            normal = -normal;
+        }
     }
 
-    if (!front) normal = -normal;
-    if (TextureFlags.w == ShadingFlat) return normal;
+    if (!front)
+    {
+        normal = -normal;
+    }
+    if (TextureFlags.w == ShadingFlat)
+    {
+        return normal;
+    }
 
-    if (TextureFlags.y == 0) return normal;
+    if (TextureFlags.y == 0)
+    {
+        return normal;
+    }
     float3 dx = ddx(input.WorldPosition), dy = ddy(input.WorldPosition);
     float2 tx = ddx(input.TexCoord), ty = ddy(input.TexCoord);
     float determinant = tx.x * ty.y - tx.y * ty.x;
-    if (abs(determinant) < TangentEpsilon) return normal;
+    if (abs(determinant) < TangentEpsilon)
+    {
+        return normal;
+    }
     float3 tangent = (dx * ty.y - dy * tx.y) / determinant;
     float3 originalBitangent = (-dx * ty.x + dy * tx.x) / determinant;
     float3 helper = abs(normal.y) < ParallelThreshold ? float3(0, 1, 0) : float3(1, 0, 0);
     tangent = SafeNormal(tangent - normal * dot(normal, tangent), SafeNormal(cross(helper, normal), float3(1, 0, 0)));
     float handedness = dot(cross(normal, tangent), originalBitangent) < 0 ? -1 : 1;
     float3 bitangent = SafeNormal(cross(normal, tangent) * handedness, float3(0, 0, 1));
-    float3 bump = NormalMap.Sample(SurfaceSampler, input.TexCoord).xyz * 2 - 1;
-    if (float(TextureFlags.w) == ToonShadingModel) bump = lerp(float3(0.0, 0.0, 1.0), bump, ToonNormalStrength);
+    float3 bump = EVSample(NormalMap, SurfaceSampler, input.TexCoord, TextureFlags.y).xyz * 2 - 1;
+    if (float(TextureFlags.w) == ToonShadingModel)
+    {
+        bump = lerp(float3(0.0, 0.0, 1.0), bump, ToonNormalStrength);
+    }
     return SafeNormal(tangent * bump.x + bitangent * bump.y + normal * bump.z, normal);
 }
 float3 DecodeSRGB(float3 color)
 {
     const float LinearScale = 12.92, Offset = 0.055, Scale = 1.055, Gamma = 2.4, Threshold = 0.04045;
     float3 low = color / LinearScale, high = pow((color + Offset) / Scale, Gamma);
-    return float3(color.x <= Threshold ? low.x : high.x, color.y <= Threshold ? low.y : high.y, color.z <= Threshold ? low.z : high.z);
+    return float3(color.x <= Threshold ? low.x : high.x, color.y <= Threshold ? low.y : high.y,
+                  color.z <= Threshold ? low.z : high.z);
 }
-float3 FogPosition(float2 uv, float depth)
-{
-    float4 world = mul(FogInverseViewProjection, float4(uv * float2(2, -2) + float2(-1, 1), depth, 1));
-    return world.xyz / world.w;
-}
-// Paired transport planes keep colored extinction separate from source radiance.
-static const uint RgbTransportMode = 2;
-float4 FogBoundaryTransmission(float2 uv, uint boundary)
-{
-    if (boundary == 0) return float4(1, 1, 1, 1);
-    float2 halfCell = PixelCenter / FogViewportGrid.zw;
-    float2 lookup = clamp(uv, halfCell, 1 - halfCell);
-    lookup.x = (lookup.x + boundary - 1) / FogOptions.y;
-    lookup.y = (lookup.y + 1.0) * 0.5;
-    return FogAtlas.SampleLevel(FogLinearClamp, lookup, 0);
-}
-float4 FogBoundary(float2 uv, uint boundary)
-{
-    if (boundary == 0) return float4(0, 0, 0, 1);
-    float2 halfCell = PixelCenter / FogViewportGrid.zw;
-    float2 lookup = clamp(uv, halfCell, 1 - halfCell);
-    lookup.x = (lookup.x + boundary - 1) / FogOptions.y;
-    if (FogOptions.w == RgbTransportMode) lookup.y *= 0.5;
-    return FogAtlas.SampleLevel(FogLinearClamp, lookup, 0);
-}
-float3 SurfaceFog(float3 color, float4 position)
-{
-    const float MinimumRayLength = 1.0e-6;
-    if (FogOptions.w == 0) return color;
-    float2 uv = position.xy / FogViewportGrid.xy;
-    float3 start = FogPosition(uv, 0);
-    float extent = min(length(FogPosition(uv, 1) - start), FogMedium.w);
-    float endpoint = saturate(length(FogPosition(uv, position.z) - start) / max(extent, MinimumRayLength)) * FogOptions.y;
-    uint lower = uint(floor(endpoint)), upper = min(lower + 1, FogOptions.y);
-    float4 transport = lerp(FogBoundary(uv, lower), FogBoundary(uv, upper), frac(endpoint));
-    float3 mediumTransmission = FogOptions.w == RgbTransportMode ? (lerp(FogBoundaryTransmission(uv, lower), FogBoundaryTransmission(uv, upper), frac(endpoint))).rgb : transport.aaa;
-    return clamp(color * mediumTransmission + transport.rgb, 0, HalfRadianceLimit);
-}
+
 SurfaceVertex VSMain(MeshVertex input)
 {
     SurfaceVertex output;
@@ -853,16 +858,23 @@ SurfaceVertex VSMain(MeshVertex input)
 }
 float SurfaceAlpha(SurfaceVertex input, float4 textureColor)
 {
-    float opacity = TextureFlags.z != 0 ? OpacityMap.Sample(SurfaceSampler, input.TexCoord).r : 1;
+    float opacity = TextureFlags.z != 0 ? EVSample(OpacityMap, SurfaceSampler, input.TexCoord, TextureFlags.z).r : 1;
     float alpha = saturate(input.Color.a * MaterialParameters.y * textureColor.a * opacity);
-    if (MaterialParameters.z > 0) clip(alpha - MaterialParameters.z);
+    if (MaterialParameters.z > 0)
+    {
+        clip(alpha - MaterialParameters.z);
+    }
     return alpha;
 }
 void PSDepth(SurfaceVertex input)
 {
-    float4 textureColor = TextureFlags.x != 0 ? DiffuseMap.Sample(SurfaceSampler, input.TexCoord) : 1;
+    float4 textureColor =
+        TextureFlags.x != 0 ? EVSample(DiffuseMap, SurfaceSampler, input.TexCoord, TextureFlags.x) : 1;
     if (float(TextureFlags.w) == ToonShadingModel && TextureFlags.x != 0u)
-        textureColor.rgb = ToonTextureColor(DiffuseMap, SurfaceSampler, input.TexCoord, ddx(input.TexCoord), ddy(input.TexCoord));
+    {
+        textureColor.rgb = ToonTextureColor(DiffuseMap, SurfaceSampler, input.TexCoord, ddx(input.TexCoord),
+                                            ddy(input.TexCoord), TextureFlags.x);
+    }
     SurfaceAlpha(input, textureColor);
 }
 // A header stores total accepted lights, including overflow. Select an ordered
@@ -877,17 +889,33 @@ uint2 SurfaceSelection(float4 position, out bool indexed)
         uint2 tile = pixel / SurfaceTiles.x;
         uint4 header = SurfaceTileHeaders[tile.y * SurfaceTiles.y + tile.x];
         uint2 candidate = LightLayout.z == TransparentList ? header.zw : header.xy;
-        if (candidate.y <= LightLayout.w) { selection = candidate; indexed = true; }
+        if (candidate.y <= LightLayout.w)
+        {
+            selection = candidate;
+            indexed = true;
+        }
     }
     return selection;
 }
 float4 ShadeSurface(SurfaceVertex input, bool front, uint contactSample)
 {
     float2 roughnessMetallic = ShadingParameters.xy;
-    if (TextureFlags.z > 1) roughnessMetallic *= OpacityMap.Sample(SurfaceSampler, input.TexCoord).gb;
-    float4 textureColor = TextureFlags.x != 0 ? DiffuseMap.Sample(SurfaceSampler, input.TexCoord) : 1;
+    if ((uint(TextureFlags.z) & 2u) != 0u)
+    {
+        roughnessMetallic *= EVSample(OpacityMap, SurfaceSampler, input.TexCoord, TextureFlags.z).gb;
+    }
+    if (float(TextureFlags.y) > 0.5)
+    {
+        roughnessMetallic.x = ToksvigRoughness(
+            roughnessMetallic.x, EVSample(NormalMap, SurfaceSampler, input.TexCoord, TextureFlags.y).xyz * 2.0 - 1.0);
+    }
+    float4 textureColor =
+        TextureFlags.x != 0 ? EVSample(DiffuseMap, SurfaceSampler, input.TexCoord, TextureFlags.x) : 1;
     if (float(TextureFlags.w) == ToonShadingModel && TextureFlags.x != 0u)
-        textureColor.rgb = ToonTextureColor(DiffuseMap, SurfaceSampler, input.TexCoord, ddx(input.TexCoord), ddy(input.TexCoord));
+    {
+        textureColor.rgb = ToonTextureColor(DiffuseMap, SurfaceSampler, input.TexCoord, ddx(input.TexCoord),
+                                            ddy(input.TexCoord), TextureFlags.x);
+    }
     float alpha = SurfaceAlpha(input, textureColor);
     float3 color = 0;
     // Rasterize the same triangle depth as the fill; keep a pixel-width edge.
@@ -896,45 +924,87 @@ float4 ShadeSurface(SurfaceVertex input, bool front, uint contactSample)
         float3 wireBary = input.Color.rgb;
         float3 wireDx = ddx(wireBary), wireDy = ddy(wireBary);
         float3 wireDistance = wireBary / max(sqrt(wireDx * wireDx + wireDy * wireDy), 1.0e-8);
-        if (min(wireDistance.x, min(wireDistance.y, wireDistance.z)) > 0.75) discard;
+        if (min(wireDistance.x, min(wireDistance.y, wireDistance.z)) > 0.75)
+        {
+            discard;
+        }
     }
-    if (RenderParameters.y > 0.5) color = SurfaceFog(DecodeSRGB(saturate(PipelineColor.rgb)), input.Position);
+    if (RenderParameters.y > 0.5)
+    {
+        color = ApplySurfaceFog(DecodeSRGB(saturate(PipelineColor.rgb)), input.Position);
+    }
     else
     {
-        float3 base = ToonAlbedo(input.Color.rgb * max(PipelineColor.rgb, 0) * max(textureColor.rgb, 0), float(TextureFlags.w));
+        float3 base =
+            ToonAlbedo(input.Color.rgb * max(PipelineColor.rgb, 0) * max(textureColor.rgb, 0), float(TextureFlags.w));
         MaterialSurface surface = (MaterialSurface)0;
-        surface.Position = input.WorldPosition; surface.VirtualReceiver = VirtualReceiverData(surface.Position); surface.Normal = SurfaceNormal(input, front);
+        surface.Position = input.WorldPosition;
+        surface.VirtualReceiver = VirtualReceiverData(surface.Position);
+        surface.Normal = SurfaceNormal(input, front);
+        PixelCoatSheen = CoatSheen;
+        PixelAnisotropy = PackSurfaceAnisotropy(surface.Normal, ddx(input.WorldPosition), ddy(input.WorldPosition),
+                                                ddx(input.TexCoord), ddy(input.TexCoord), Anisotropy);
         surface.View = SafeNormal(CameraLightCount.xyz - surface.Position, surface.Normal);
-        surface.Diffuse = base * max(MaterialDiffuseColor.rgb, 0); surface.Specular = max(MaterialSpecularColor.rgb, 0);
-        surface.Roughness = roughnessMetallic.x; surface.Metallic = saturate(roughnessMetallic.y);
-        surface.Shininess = MaterialParameters.x; surface.Bands = ShadingParameters.z; surface.Model = TextureFlags.w;
-        color = ToonAmbient(base * max(MaterialDiffuseColor.rgb, 0.0), base * max(MaterialAmbientColor.rgb, 0) * max(AmbientColorStrength.rgb, 0) * max(AmbientColorStrength.w, 0), float(TextureFlags.w));
-        if (surface.Model == ShadingPBR) color *= 1 - surface.Metallic;
+        surface.Diffuse = base * max(MaterialDiffuseColor.rgb, 0);
+        surface.Specular = max(MaterialSpecularColor.rgb, 0);
+        surface.Roughness = roughnessMetallic.x;
+        surface.Metallic = saturate(roughnessMetallic.y);
+        surface.Shininess = MaterialParameters.x;
+        surface.Bands = ShadingParameters.z;
+        surface.Model = TextureFlags.w;
+        color = ToonAmbient(base * max(MaterialDiffuseColor.rgb, 0.0),
+                            base * max(MaterialAmbientColor.rgb, 0) * max(AmbientColorStrength.rgb, 0) *
+                                max(AmbientColorStrength.w, 0),
+                            float(TextureFlags.w));
+        if (surface.Model == ShadingPBR)
+        {
+            color *= 1 - surface.Metallic;
+        }
         color += max(MaterialEmissiveColor.rgb, 0);
-        bool indexed = false; uint2 selection = SurfaceSelection(input.Position, indexed);
+        bool indexed = false;
+        uint2 selection = SurfaceSelection(input.Position, indexed);
         float contact = ReadContact(input.Position, contactSample);
         [loop] for (uint entry = 0; entry < selection.y; ++entry)
         {
             uint index = indexed ? SurfaceLightIndices[selection.x + entry] : entry;
             color += SceneLight(surface, index, RenderParameters.x > 0.5, int(LightLayout.y), contact);
         }
-        color += surface.Diffuse * (surface.Model==ShadingPBR ? (1-LumenDielectricReflectance)*(1-surface.Metallic) : 1) * LumenTranslucentIrradiance(surface.Position,surface.Normal);
-        color = max(SurfaceFog(color, input.Position), 0);
-        color = ShadingParameters.w > 0.5 ? min(color, HalfRadianceLimit) : saturate(color / max(1, max(color.r, max(color.g, color.b))));
+        color += surface.Diffuse *
+                 (surface.Model == ShadingPBR ? (1 - LumenDielectricReflectance) * (1 - surface.Metallic) : 1) *
+                 LumenTranslucentIrradiance(surface.Position, surface.Normal);
+        color = max(ApplySurfaceFog(color, input.Position), 0);
+        color = ShadingParameters.w > 0.5 ? min(color, HalfRadianceLimit)
+                                          : saturate(color / max(1, max(color.r, max(color.g, color.b))));
     }
     return float4(color, alpha);
 }
 float4 PSMain(SurfaceVertex input, bool front : SV_IsFrontFace) : SV_TARGET
-{ return ShadeSurface(input, front, 0); }
+{
+    return ShadeSurface(input, front, 0);
+}
 float4 PSContact(SurfaceVertex input, bool front : SV_IsFrontFace, uint sampleIndex : SV_SampleIndex) : SV_TARGET
-{ return ShadeSurface(input, front, sampleIndex); }
-struct WeightedOutput { float4 Accumulation : SV_Target0; float Revealage : SV_Target1; };
+{
+    return ShadeSurface(input, front, sampleIndex);
+}
+struct WeightedOutput
+{
+    float4 Accumulation : SV_Target0;
+    float Revealage : SV_Target1;
+};
 WeightedOutput PSWeighted(SurfaceVertex input, bool front : SV_IsFrontFace)
 {
-    float4 color = ShadeSurface(input, front, 0); WeightedOutput output = (WeightedOutput)0;
-    float alpha = saturate(color.a); if (alpha == 0) return output;
-    float weight = max(pow(alpha, TransparencyWeights.x) * pow(max(1 - saturate(input.Position.z) * TransparencyWeights.z, 0), TransparencyWeights.y), TransparencyWeights.w);
-    output.Accumulation = float4(color.rgb * alpha * weight, alpha * weight); output.Revealage = alpha;
+    float4 color = ShadeSurface(input, front, 0);
+    WeightedOutput output = (WeightedOutput)0;
+    float alpha = saturate(color.a);
+    if (alpha == 0)
+    {
+        return output;
+    }
+    float weight = max(pow(alpha, TransparencyWeights.x) *
+                           pow(max(1 - saturate(input.Position.z) * TransparencyWeights.z, 0), TransparencyWeights.y),
+                       TransparencyWeights.w);
+    output.Accumulation = float4(color.rgb * alpha * weight, alpha * weight);
+    output.Revealage = alpha;
     return output;
 }
 #if defined(EVANS_TILED_DEFERRED_LIGHTING)
@@ -949,6 +1019,8 @@ Texture2DMS<float4> NormalRoughness : register(t5);
 Texture2DMS<float4> SpecularShininess : register(t6);
 Texture2DMS<float4> AmbientMetallic : register(t7);
 Texture2DMS<float4> EmissionColor : register(t8);
+Texture2DMS<float4> CoatSheenImage : register(t21);
+Texture2DMS<float4> AnisotropyImage : register(t22);
 Texture2DMS<float> OpaqueDepth : register(t9);
 #else
 Texture2D<float4> DiffuseOpacity : register(t4);
@@ -956,6 +1028,8 @@ Texture2D<float4> NormalRoughness : register(t5);
 Texture2D<float4> SpecularShininess : register(t6);
 Texture2D<float4> AmbientMetallic : register(t7);
 Texture2D<float4> EmissionColor : register(t8);
+Texture2D<float4> CoatSheenImage : register(t21);
+Texture2D<float4> AnisotropyImage : register(t22);
 Texture2D<float> OpaqueDepth : register(t9);
 #endif
 // Reconstruct one-sided depth slopes on the same geometric surface.
@@ -964,7 +1038,10 @@ Texture2D<float> OpaqueDepth : register(t9);
 // chooses the side that best preserves that plane without using shading normals.
 float DeferredReceiverDepth(int2 pixel, uint sampleIndex, uint2 size)
 {
-    if (any(pixel < 0) || any(pixel >= int2(size))) return 1.0;
+    if (any(pixel < 0) || any(pixel >= int2(size)))
+    {
+        return 1.0;
+    }
 #if defined(EVANS_MULTISAMPLE)
     return OpaqueDepth.Load(pixel, sampleIndex);
 #else
@@ -975,7 +1052,10 @@ float DeferredReceiverSlope(float center, float negative, float negativeTwo, flo
 {
     bool leftValid = negative < 1.0 && negativeTwo < 1.0;
     bool rightValid = positive < 1.0 && positiveTwo < 1.0;
-    if (!leftValid && !rightValid) return 0.0;
+    if (!leftValid && !rightValid)
+    {
+        return 0.0;
+    }
     float leftError = abs(center - 2.0 * negative + negativeTwo);
     float rightError = abs(center - 2.0 * positive + positiveTwo);
     return leftValid && (!rightValid || leftError <= rightError) ? center - negative : positive - center;
@@ -989,37 +1069,46 @@ float3 DeferredReceiverLightPoint(float2 coordinate, float depth)
 }
 float3 DeferredVirtualReceiverData(float2 coordinate, float depth, uint sampleIndex)
 {
-    if (ShadowFiltering.z == 0) return 0.0;
+    if (ShadowFiltering.z == 0)
+    {
+        return 0.0;
+    }
     uint width, height;
 #if defined(EVANS_MULTISAMPLE)
-    uint sampleCount; OpaqueDepth.GetDimensions(width, height, sampleCount);
+    uint sampleCount;
+    OpaqueDepth.GetDimensions(width, height, sampleCount);
 #else
     OpaqueDepth.GetDimensions(width, height);
 #endif
-    uint2 size = uint2(width, height); int2 pixel = int2(coordinate * float2(size));
-    float dx = DeferredReceiverSlope(depth,
-        DeferredReceiverDepth(pixel + int2(-1, 0), sampleIndex, size),
-        DeferredReceiverDepth(pixel + int2(-2, 0), sampleIndex, size),
-        DeferredReceiverDepth(pixel + int2(1, 0), sampleIndex, size),
-        DeferredReceiverDepth(pixel + int2(2, 0), sampleIndex, size));
-    float dy = DeferredReceiverSlope(depth,
-        DeferredReceiverDepth(pixel + int2(0, -1), sampleIndex, size),
-        DeferredReceiverDepth(pixel + int2(0, -2), sampleIndex, size),
-        DeferredReceiverDepth(pixel + int2(0, 1), sampleIndex, size),
-        DeferredReceiverDepth(pixel + int2(0, 2), sampleIndex, size));
+    uint2 size = uint2(width, height);
+    int2 pixel = int2(coordinate * float2(size));
+    float dx = DeferredReceiverSlope(depth, DeferredReceiverDepth(pixel + int2(-1, 0), sampleIndex, size),
+                                     DeferredReceiverDepth(pixel + int2(-2, 0), sampleIndex, size),
+                                     DeferredReceiverDepth(pixel + int2(1, 0), sampleIndex, size),
+                                     DeferredReceiverDepth(pixel + int2(2, 0), sampleIndex, size));
+    float dy = DeferredReceiverSlope(depth, DeferredReceiverDepth(pixel + int2(0, -1), sampleIndex, size),
+                                     DeferredReceiverDepth(pixel + int2(0, -2), sampleIndex, size),
+                                     DeferredReceiverDepth(pixel + int2(0, 1), sampleIndex, size),
+                                     DeferredReceiverDepth(pixel + int2(0, 2), sampleIndex, size));
     float3 center = DeferredReceiverLightPoint(coordinate, depth);
     float3 x = DeferredReceiverLightPoint(coordinate + float2(1.0 / width, 0), depth + dx) - center;
     float3 y = DeferredReceiverLightPoint(coordinate + float2(0, 1.0 / height), depth + dy) - center;
     float determinant = x.x * y.y - x.y * y.x;
     float scale = max(dot(x.xy, x.xy) * dot(y.xy, y.xy), 1.0e-30);
     float2 gradient = determinant * determinant > scale * 1.0e-12
-        ? float2(y.y * x.z - x.y * y.z, x.x * y.z - y.x * x.z) / determinant : float2(0, 0);
-    float footprint = max(length(x.xy * CascadeEyeDepthPlane.y), length(y.xy * CascadeEyeDepthPlane.z)) * CascadeFarDistances.x;
+                          ? float2(y.y * x.z - x.y * y.z, x.x * y.z - y.x * x.z) / determinant
+                          : float2(0, 0);
+    float footprint =
+        max(length(x.xy * CascadeEyeDepthPlane.y), length(y.xy * CascadeEyeDepthPlane.z)) * CascadeFarDistances.x;
     float mip = clamp(floor(log2(max(1.0, footprint)) + CascadeEyeDepthPlane.x), 0.0, CascadeFarDistances.z - 1.0);
     return float3(gradient, mip);
 }
 
-struct LightingVertex { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct LightingVertex
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 LightingVertex VSLighting(uint vertex : SV_VertexID)
 {
     LightingVertex result;
@@ -1033,6 +1122,13 @@ float4 PSLighting(LightingVertex input, uint sampleIndex : SV_SampleIndex) : SV_
 float4 PSLighting(LightingVertex input) : SV_TARGET
 #endif
 {
+#ifndef EVANS_MULTISAMPLE
+    if (!EVRateLeader(uint2(input.Position.xy)))
+    {
+        discard;
+    }
+#endif
+
     const float ClearDepth = 1.0, PixelCenter = 0.5;
 #if defined(EVANS_MULTISAMPLE)
     int2 pixel = int2(input.Position.xy);
@@ -1042,7 +1138,10 @@ float4 PSLighting(LightingVertex input) : SV_TARGET
     float4 specular = SpecularShininess.Load(pixel, sampleIndex);
     float4 ambient = AmbientMetallic.Load(pixel, sampleIndex);
     float3 emission = EmissionColor.Load(pixel, sampleIndex).rgb;
-    uint width, height, samples; OpaqueDepth.GetDimensions(width, height, samples);
+    PixelCoatSheen = CoatSheenImage.Load(pixel, sampleIndex);
+    PixelAnisotropy = AnisotropyImage.Load(pixel, sampleIndex);
+    uint width, height, samples;
+    OpaqueDepth.GetDimensions(width, height, samples);
     float2 uv = (float2(pixel) + PixelCenter + OpaqueDepth.GetSamplePosition(sampleIndex)) / float2(width, height);
 #else
     const uint sampleIndex = 0;
@@ -1053,21 +1152,35 @@ float4 PSLighting(LightingVertex input) : SV_TARGET
     float4 specular = SpecularShininess.Load(pixel);
     float4 ambient = AmbientMetallic.Load(pixel);
     float3 emission = EmissionColor.Load(pixel).rgb;
+    PixelCoatSheen = CoatSheenImage.Load(pixel);
+    PixelAnisotropy = AnisotropyImage.Load(pixel);
     float2 uv = input.UV;
 #endif
     // Unlit overlays may cover clear depth; their material marker takes priority.
-    if (normal.w < 0) return float4(emission, diffuse.a);
-    if (depth >= ClearDepth) return BackgroundColor;
+    if (normal.w < 0)
+    {
+        return float4(emission, diffuse.a);
+    }
+    if (depth >= ClearDepth)
+    {
+        return BackgroundColor;
+    }
     float4 world = mul(InverseViewProjection, float4(uv * float2(2, -2) + float2(-1, 1), depth, 1));
     MaterialSurface surface = (MaterialSurface)0;
-    surface.Position = world.xyz / world.w; surface.VirtualReceiver = DeferredVirtualReceiverData(uv, depth, sampleIndex);
+    surface.Position = world.xyz / world.w;
+    surface.VirtualReceiver = DeferredVirtualReceiverData(uv, depth, sampleIndex);
     surface.Normal = SafeNormal(normal.xyz, float3(0, 1, 0));
     surface.View = SafeNormal(CameraLightCount.xyz - surface.Position, surface.Normal);
-    surface.Diffuse = diffuse.rgb; surface.Specular = specular.rgb;
-    surface.Roughness = normal.w; surface.Metallic = saturate(ambient.w);
-    surface.Shininess = specular.w; surface.Bands = ShadingParameters.z; surface.Model = TextureFlags.w;
+    surface.Diffuse = diffuse.rgb;
+    surface.Specular = specular.rgb;
+    surface.Roughness = normal.w;
+    surface.Metallic = saturate(ambient.w);
+    surface.Shininess = specular.w;
+    surface.Bands = ShadingParameters.z;
+    surface.Model = TextureFlags.w;
     float3 radiance = ambient.rgb + emission;
-    bool indexed; uint2 span = SurfaceSelection(input.Position, indexed);
+    bool indexed;
+    uint2 span = SurfaceSelection(input.Position, indexed);
     float contact = ReadContact(input.Position, sampleIndex);
     [loop] for (uint entry = 0; entry < span.y; ++entry)
     {
@@ -1112,9 +1225,13 @@ cbuffer AssignmentConstants : register(b0)
 {
     row_major float4x4 ViewProjection;
     uint4 ExtentAndLights; // width, height, sample count, light count
-    uint4 TileLayout; // tile size, list capacity, tile counts X/Y
+    uint4 TileLayout;      // tile size, list capacity, tile counts X/Y
 };
-struct LightBounds { float4 CenterRadius; uint4 Flags; };
+struct LightBounds
+{
+    float4 CenterRadius;
+    uint4 Flags;
+};
 #if EVANS_TILED_DEFERRED_MULTISAMPLE
 Texture2DMS<float> SceneDepth : register(t0);
 #else
@@ -1139,7 +1256,9 @@ float ReadDepth(uint2 pixel, uint sampleIndex)
 #endif
 }
 float MaximumComponent(float4 value)
-{ return max(max(value.x, value.y), max(value.z, value.w)); }
+{
+    return max(max(value.x, value.y), max(value.z, value.w));
+}
 
 void StorePlane(uint index, uint axis, float boundary, float inward)
 {
@@ -1176,14 +1295,20 @@ void AssignLight(uint lightIndex)
         float scale = max(1.0f, MaximumComponent(abs(light.CenterRadius)));
         float4 center = float4(light.CenterRadius.xyz, 1.0f) / scale;
         float radius = light.CenterRadius.w / scale;
-        [unroll] for (uint plane = 0; plane < SidePlaneCount; ++plane)
-            if (!InsidePlane(plane, center, radius)) return;
+        [unroll] for (uint plane = 0; plane < SidePlaneCount; ++plane) if (!InsidePlane(plane, center, radius)) return;
         opaque = InsidePlane(OpaqueNearPlane, center, radius) && InsidePlane(OpaqueNearPlane + 1u, center, radius);
-        transparent = InsidePlane(TransparentNearPlane, center, radius) && InsidePlane(TransparentNearPlane + 1u, center, radius);
+        transparent =
+            InsidePlane(TransparentNearPlane, center, radius) && InsidePlane(TransparentNearPlane + 1u, center, radius);
     }
     uint word = lightIndex / BitsPerWord, bit = 1u << (lightIndex % BitsPerWord);
-    if (opaque) InterlockedOr(OpaqueMembership[word], bit);
-    if (transparent) InterlockedOr(TransparentMembership[word], bit);
+    if (opaque)
+    {
+        InterlockedOr(OpaqueMembership[word], bit);
+    }
+    if (transparent)
+    {
+        InterlockedOr(TransparentMembership[word], bit);
+    }
 }
 void EmitLists(uint tileIndex)
 {
@@ -1198,32 +1323,49 @@ void EmitLists(uint tileIndex)
         while (bits != 0u)
         {
             uint light = word * BitsPerWord + firstbitlow(bits);
-            if (opaqueCount < TileLayout.y) LightIndices[base + opaqueCount] = light;
-            ++opaqueCount; bits &= bits - 1u;
+            if (opaqueCount < TileLayout.y)
+            {
+                LightIndices[base + opaqueCount] = light;
+            }
+            ++opaqueCount;
+            bits &= bits - 1u;
         }
         bits = TransparentMembership[word];
         while (bits != 0u)
         {
             uint light = word * BitsPerWord + firstbitlow(bits);
-            if (transparentCount < TileLayout.y) LightIndices[base + TileLayout.y + transparentCount] = light;
-            ++transparentCount; bits &= bits - 1u;
+            if (transparentCount < TileLayout.y)
+            {
+                LightIndices[base + TileLayout.y + transparentCount] = light;
+            }
+            ++transparentCount;
+            bits &= bits - 1u;
         }
     }
     TileHeaders[tileIndex] = uint4(base, opaqueCount, base + TileLayout.y, transparentCount);
 }
 
-[numthreads(ThreadsPerAxis, ThreadsPerAxis, 1)]
-void CSAssign(uint3 tile : SV_GroupID, uint lane : SV_GroupIndex)
+[numthreads(ThreadsPerAxis, ThreadsPerAxis, 1)] void CSAssign(uint3 tile : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    if (lane == 0u) { MinimumDepthBits = asuint(1.0f); MaximumDepthBits = asuint(0.0f); }
+    if (lane == 0u)
+    {
+        MinimumDepthBits = asuint(1.0f);
+        MaximumDepthBits = asuint(0.0f);
+    }
     for (uint word = lane; word < MembershipWords; word += ThreadsPerTile)
-    { OpaqueMembership[word] = 0u; TransparentMembership[word] = 0u; }
+    {
+        OpaqueMembership[word] = 0u;
+        TransparentMembership[word] = 0u;
+    }
     GroupMemoryBarrierWithGroupSync();
     uint tileSize = TileLayout.x;
     for (uint offset = lane; offset < tileSize * tileSize; offset += ThreadsPerTile)
     {
         uint2 pixel = tile.xy * tileSize + uint2(offset % tileSize, offset / tileSize);
-        if (any(pixel >= ExtentAndLights.xy)) continue;
+        if (any(pixel >= ExtentAndLights.xy))
+        {
+            continue;
+        }
         for (uint sampleIndex = 0u; sampleIndex < ExtentAndLights.z; ++sampleIndex)
         {
             float value = ReadDepth(pixel, sampleIndex);
@@ -1241,18 +1383,48 @@ void CSAssign(uint3 tile : SV_GroupID, uint lane : SV_GroupIndex)
     float2 last = float2(min((tile.xy + 1u) * tileSize, ExtentAndLights.xy));
     float2 leftTop = first * 2.0f / float2(ExtentAndLights.xy) - 1.0f;
     float2 rightBottom = last * 2.0f / float2(ExtentAndLights.xy) - 1.0f;
-    if (lane == 0u) StorePlane(0u, 0u, leftTop.x, 1.0f);
-    if (lane == 1u) StorePlane(1u, 0u, rightBottom.x, -1.0f);
-    if (lane == 2u) StorePlane(2u, 1u, -leftTop.y, -1.0f);
-    if (lane == 3u) StorePlane(3u, 1u, -rightBottom.y, 1.0f);
-    if (lane == OpaqueNearPlane) StorePlane(lane, 2u, asfloat(MinimumDepthBits), 1.0f);
-    if (lane == OpaqueNearPlane + 1u) StorePlane(lane, 2u, asfloat(MaximumDepthBits), -1.0f);
-    if (lane == TransparentNearPlane) StorePlane(lane, 2u, 0.0f, 1.0f);
-    if (lane == TransparentNearPlane + 1u) StorePlane(lane, 2u, 1.0f, -1.0f);
+    if (lane == 0u)
+    {
+        StorePlane(0u, 0u, leftTop.x, 1.0f);
+    }
+    if (lane == 1u)
+    {
+        StorePlane(1u, 0u, rightBottom.x, -1.0f);
+    }
+    if (lane == 2u)
+    {
+        StorePlane(2u, 1u, -leftTop.y, -1.0f);
+    }
+    if (lane == 3u)
+    {
+        StorePlane(3u, 1u, -rightBottom.y, 1.0f);
+    }
+    if (lane == OpaqueNearPlane)
+    {
+        StorePlane(lane, 2u, asfloat(MinimumDepthBits), 1.0f);
+    }
+    if (lane == OpaqueNearPlane + 1u)
+    {
+        StorePlane(lane, 2u, asfloat(MaximumDepthBits), -1.0f);
+    }
+    if (lane == TransparentNearPlane)
+    {
+        StorePlane(lane, 2u, 0.0f, 1.0f);
+    }
+    if (lane == TransparentNearPlane + 1u)
+    {
+        StorePlane(lane, 2u, 1.0f, -1.0f);
+    }
     GroupMemoryBarrierWithGroupSync();
-    for (uint light = lane; light < ExtentAndLights.w; light += ThreadsPerTile) AssignLight(light);
+    for (uint light = lane; light < ExtentAndLights.w; light += ThreadsPerTile)
+    {
+        AssignLight(light);
+    }
     GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u) EmitLists(tile.y * TileLayout.z + tile.x);
+    if (lane == 0u)
+    {
+        EmitLists(tile.y * TileLayout.z + tile.x);
+    }
 }
 
 #endif

@@ -25,7 +25,10 @@ static const float UnitPixelArea = 1.0f;
 static const float MinimumLayerWeight = 1.0e-7f;
 static const float MaximumHalfFloatRadiance = 65504.0f;
 
-struct FullscreenVertex { float4 Position : SV_POSITION; };
+struct FullscreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 FullscreenVertex VSMain(uint id : SV_VertexID)
 {
     float2 coordinate = float2((id << 1u) & 2u, id & 2u);
@@ -37,8 +40,8 @@ FullscreenVertex VSMain(uint id : SV_VertexID)
 float SignedRadius(int2 texel)
 {
     float depth = SceneDepth.Load(int3(texel, 0));
-    float radius = depth >= BackgroundDepth ? DepthCircleCoefficients.z :
-        DepthCircleCoefficients.x * depth + DepthCircleCoefficients.y;
+    float radius = depth >= BackgroundDepth ? DepthCircleCoefficients.z
+                                            : DepthCircleCoefficients.x * depth + DepthCircleCoefficients.y;
     return clamp(radius, -InverseExtentMaximumRadius.z, InverseExtentMaximumRadius.z);
 }
 
@@ -69,7 +72,10 @@ float3 GatherLayers(int2 centerPixel, int2 dimensions, float3 centerColor)
         {
             int2 offset = int2(offsetX, offsetY);
             float offsetLength = sqrt(float(offsetX * offsetX + offsetY * offsetY));
-            if (offsetLength > supportRadius) continue;
+            if (offsetLength > supportRadius)
+            {
+                continue;
+            }
             // Clamped fetches extend border colors, not the disk's sample distance.
             int2 samplePixel = clamp(centerPixel + offset, int2(0, 0), dimensions - 1);
             float circle = SignedRadius(samplePixel);
@@ -94,9 +100,13 @@ float3 GatherLayers(int2 centerPixel, int2 dimensions, float3 centerColor)
     }
     float3 color = centerColor;
     if (backgroundWeight > MinimumLayerWeight)
+    {
         color = lerp(color, background / backgroundWeight, RadiusBlend(abs(centerCircle)));
+    }
     if (foregroundWeight > MinimumLayerWeight)
+    {
         color = lerp(color, foreground / foregroundWeight, saturate(foregroundWeight));
+    }
     return min(color, MaximumHalfFloatRadiance);
 }
 
@@ -104,9 +114,11 @@ float4 PSMain(FullscreenVertex fragment) : SV_TARGET
 {
     int2 texel = int2(fragment.Position.xy);
     float4 center = InputRadiance.Load(int3(texel, 0));
-    if (StageOptions.x == CompositeStage || InverseExtentMaximumRadius.z <= 0.0f ||
-        DepthCircleCoefficients.w <= 0.0f ||
-        (DepthCircleCoefficients.x == 0.0f && DepthCircleCoefficients.y == 0.0f)) return center;
+    if (StageOptions.x == CompositeStage || InverseExtentMaximumRadius.z <= 0.0f || DepthCircleCoefficients.w <= 0.0f ||
+        (DepthCircleCoefficients.x == 0.0f && DepthCircleCoefficients.y == 0.0f))
+    {
+        return center;
+    }
     uint width, height;
     InputRadiance.GetDimensions(width, height);
     // Composite uses an RGB-only target write mask; alpha remains geometrical coverage.

@@ -11,8 +11,9 @@ precision highp int;
 void main()
 {
     const float FullscreenExtent = 3.0;
-    vec2 corner = gl_VertexID == 0 ? vec2(-1.0) :
-        gl_VertexID == 1 ? vec2(FullscreenExtent, -1.0) : vec2(-1.0, FullscreenExtent);
+    vec2 corner = gl_VertexID == 0   ? vec2(-1.0)
+                  : gl_VertexID == 1 ? vec2(FullscreenExtent, -1.0)
+                                     : vec2(-1.0, FullscreenExtent);
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
@@ -50,7 +51,10 @@ bool WorldPosition(vec2 pixel, float depth, out vec3 position)
     // GL window depth already matches the original camera's [0,1] depth range.
     vec4 world = InverseViewProjection * vec4(uv * 2.0 - 1.0, depth, 1.0);
     position = vec3(0.0);
-    if (abs(world.w) < ProjectionEpsilon) return false;
+    if (abs(world.w) < ProjectionEpsilon)
+    {
+        return false;
+    }
     position = world.xyz / world.w;
     return !any(isnan(position)) && !any(isinf(position));
 }
@@ -62,7 +66,10 @@ bool Surface(ivec2 pixel, out vec3 position, out vec3 normal)
     float squared = dot(stored.xyz, stored.xyz);
     position = vec3(0.0);
     normal = vec3(0.0, 1.0, 0.0);
-    if (depth >= 1.0 || stored.w < 0.0 || squared <= NormalizeEpsilon) return false;
+    if (depth >= 1.0 || stored.w < 0.0 || squared <= NormalizeEpsilon)
+    {
+        return false;
+    }
     normal = stored.xyz * inversesqrt(squared);
     return WorldPosition(vec2(pixel), depth, position);
 }
@@ -83,17 +90,29 @@ float HorizonVisibility(ivec2 pixel, vec3 position, vec3 normal)
         // Canonical directions are top-left; GL texels grow upward instead.
         vec2 screenDirection = vec2(cos(angle), -sin(angle));
         vec3 adjacent;
-        if (!WorldPosition(vec2(pixel) + screenDirection, centerDepth, adjacent)) continue;
+        if (!WorldPosition(vec2(pixel) + screenDirection, centerDepth, adjacent))
+        {
+            continue;
+        }
         vec3 planeDirection = adjacent - position;
         planeDirection -= towardViewer * dot(planeDirection, towardViewer);
         float planeSquared = dot(planeDirection, planeDirection);
-        if (planeSquared <= NormalizeEpsilon) continue;
+        if (planeSquared <= NormalizeEpsilon)
+        {
+            continue;
+        }
         planeDirection *= inversesqrt(planeSquared);
         vec4 endpoint = ViewProjection * vec4(position + radius * planeDirection, 1.0);
-        if (any(isnan(endpoint)) || any(isinf(endpoint)) || endpoint.w <= ProjectionEpsilon) continue;
+        if (any(isnan(endpoint)) || any(isinf(endpoint)) || endpoint.w <= ProjectionEpsilon)
+        {
+            continue;
+        }
         vec2 endpointUV = endpoint.xy / endpoint.w * 0.5 + 0.5;
         vec2 pixelOffset = endpointUV * vec2(extent) - (vec2(pixel) + 0.5);
-        if (any(isnan(pixelOffset)) || any(isinf(pixelOffset))) continue;
+        if (any(isnan(pixelOffset)) || any(isinf(pixelOffset)))
+        {
+            continue;
+        }
         float highestCorrectedHorizon = 0.0;
         ivec2 previousPixel = pixel;
         for (int stepIndex = 1; stepIndex <= HorizonStepCount; ++stepIndex)
@@ -101,25 +120,46 @@ float HorizonVisibility(ivec2 pixel, vec3 position, vec3 normal)
             float fraction = float(stepIndex) / float(HorizonStepCount);
             vec2 snapped = floor(vec2(pixel) + pixelOffset * fraction + 0.5);
             // Bound floating coordinates before integer conversion at the frustum edge.
-            if (any(lessThan(snapped, vec2(0.0))) || any(greaterThanEqual(snapped, vec2(extent)))) continue;
+            if (any(lessThan(snapped, vec2(0.0))) || any(greaterThanEqual(snapped, vec2(extent))))
+            {
+                continue;
+            }
             ivec2 samplePixel = ivec2(snapped);
-            if (all(equal(samplePixel, previousPixel))) continue;
+            if (all(equal(samplePixel, previousPixel)))
+            {
+                continue;
+            }
             previousPixel = samplePixel;
-            if (all(equal(samplePixel, pixel))) continue;
+            if (all(equal(samplePixel, pixel)))
+            {
+                continue;
+            }
             float sampleDepth = texelFetch(SceneDepth, samplePixel, 0).r;
-            if (sampleDepth >= 1.0) continue;
+            if (sampleDepth >= 1.0)
+            {
+                continue;
+            }
             vec3 samplePosition;
-            if (!WorldPosition(vec2(samplePixel), sampleDepth, samplePosition)) continue;
+            if (!WorldPosition(vec2(samplePixel), sampleDepth, samplePosition))
+            {
+                continue;
+            }
             vec3 delta = samplePosition - position;
             float distanceSquared = dot(delta, delta);
-            if (distanceSquared <= NormalizeEpsilon || distanceSquared >= radiusSquared) continue;
+            if (distanceSquared <= NormalizeEpsilon || distanceSquared >= radiusSquared)
+            {
+                continue;
+            }
             float height = dot(delta, towardViewer);
             vec3 snappedDirection = delta - towardViewer * height;
             float snappedSquared = dot(snappedDirection, snappedDirection);
-            if (snappedSquared <= NormalizeEpsilon) continue;
+            if (snappedSquared <= NormalizeEpsilon)
+            {
+                continue;
+            }
             snappedDirection *= inversesqrt(snappedSquared);
-            float tangentAngle = atan(-dot(normal, snappedDirection),
-                max(dot(normal, towardViewer), TangentDenominatorEpsilon));
+            float tangentAngle =
+                atan(-dot(normal, snappedDirection), max(dot(normal, towardViewer), TangentDenominatorEpsilon));
             float biasedTangent = clamp(tangentAngle + ViewportRadiusBias.w, -Pi * 0.5, Pi * 0.5);
             float sineHorizon = clamp(height * inversesqrt(distanceSquared), -1.0, 1.0);
             float correctedHorizon = max(sineHorizon - sin(biasedTangent), 0.0);
@@ -143,7 +183,10 @@ float FilterVisibility(ivec2 pixel, vec3 position, vec3 normal)
     {
         ivec2 neighbor = clamp(pixel + direction * offset, ivec2(0), extent - 1);
         vec3 neighborPosition, neighborNormal;
-        if (!Surface(neighbor, neighborPosition, neighborNormal)) continue;
+        if (!Surface(neighbor, neighborPosition, neighborNormal))
+        {
+            continue;
+        }
         float depthDelta = dot(neighborPosition - position, ForwardIntensity.xyz);
         float spatialWeight = exp(-float(offset * offset) / (2.0 * SpatialSigma * SpatialSigma));
         float depthWeight = exp(-depthDelta * depthDelta / (2.0 * depthSigma * depthSigma));
@@ -167,12 +210,20 @@ void main()
     vec3 position, normal;
     bool valid = Surface(pixel, position, normal);
     if (Options.x == EstimatePass)
+    {
         OutColor = vec4(valid ? HorizonVisibility(pixel, position, normal) : 1.0, 0.0, 0.0, 1.0);
+    }
     else if (Options.x == HorizontalPass || Options.x == VerticalPass)
+    {
         OutColor = vec4(valid ? FilterVisibility(pixel, position, normal) : 1.0, 0.0, 0.0, 1.0);
+    }
     else
     {
-        if (!valid) { OutColor = vec4(0.0); return; }
+        if (!valid)
+        {
+            OutColor = vec4(0.0);
+            return;
+        }
         float visibility = clamp(texelFetch(PreviousAO, pixel, 0).r, 0.0, 1.0);
         vec3 ambient = max(texelFetch(AmbientMetallic, pixel, 0).rgb, vec3(0.0));
         // RGB reverse-subtract blending preserves direct light, emission and alpha.

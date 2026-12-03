@@ -17,19 +17,23 @@ namespace Evans::Renderer
     };
     static_assert(sizeof(TiledDeferredReconstruction) == 80, "Tiled reconstruction layout changed");
 
-    inline bool BuildTiledDeferredConstants(const DeferredLightingDesc& desc,
-        bool shadowAvailable, const Float4& background, RealtimeDrawConstants& surface,
-        TiledDeferredReconstruction& reconstruction)
+    inline bool BuildTiledDeferredConstants(const DeferredLightingDesc& desc, bool shadowAvailable,
+                                            const Float4& background, RealtimeDrawConstants& surface,
+                                            TiledDeferredReconstruction& reconstruction)
     {
         DeferredConstants camera;
-        if (!BuildDeferredConstants(desc, shadowAvailable, background, camera)) return false;
+        if (!BuildDeferredConstants(desc, shadowAvailable, background, camera))
+        {
+            return false;
+        }
         PipelineState pipeline;
-        pipeline.Shading = desc.Shading; pipeline.ToonBands = desc.ToonBands;
+        pipeline.Shading = desc.Shading;
+        pipeline.ToonBands = desc.ToonBands;
         pipeline.Lighting = desc.Lighting;
         surface = BuildRealtimeDrawConstants(pipeline, Matrix4::Identity(), desc.ViewProjection,
-            desc.LightViewProjection, PassType::Color, desc.SamplesShadowMap && shadowAvailable,
-            false, false, false, true);
+                                             desc.LightViewProjection, PassType::Color,
+                                             desc.SamplesShadowMap && shadowAvailable, false, false, false, true);
         reconstruction = {camera.InverseViewProjection, background};
         return true;
     }
-}
+} // namespace Evans::Renderer

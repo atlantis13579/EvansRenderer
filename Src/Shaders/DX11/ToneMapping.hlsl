@@ -16,7 +16,11 @@ static const float FitToeNumerator = 0.03f;
 static const float FitShoulderDenominator = 2.43f;
 static const float FitLinearDenominator = 0.59f;
 static const float FitToeDenominator = 0.14f;
-struct ScreenVertex { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 ScreenVertex VSMain(uint id : SV_VertexID)
 {
     ScreenVertex output;
@@ -28,9 +32,10 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
 {
     float4 source = SourceColor.SampleLevel(LinearClamp, input.UV, 0);
     float3 exposed = max(source.rgb, 0.0f) * GradeExposure.z;
-    float3 display = PassToneMapping.y == ReinhardOperator
-        ? exposed / (1.0f + exposed)
-        : (exposed * (FitShoulderNumerator * exposed + FitToeNumerator))
-            / (exposed * (FitShoulderDenominator * exposed + FitLinearDenominator) + FitToeDenominator);
+    float3 display =
+        PassToneMapping.y == ReinhardOperator
+            ? exposed / (1.0f + exposed)
+            : (exposed * (FitShoulderNumerator * exposed + FitToeNumerator)) /
+                  (exposed * (FitShoulderDenominator * exposed + FitLinearDenominator) + FitToeDenominator);
     return float4(saturate(display), source.a);
 }

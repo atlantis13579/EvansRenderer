@@ -1,357 +1,955 @@
-// Independent DX12 camera paths, direct-light sampling and progressive FP32
-// radiance. Geometry/material/light snapshots remain fixed throughout a frame.
-// A cosine/GGX mixture samples both reflective lobes with its full mixture PDF.
-// Analytic light sampling and intersected mesh emission have disjoint support.
+// Independent DX12 camera-path integrator. Trace stores an FP32 running mean
+// and center-ray depth; PSCompose publishes HDR color and opaque depth.
+// Cosine/GGX VNDF mixture sampling uses the complete mixture PDF. Explicit
+// analytic lights and intersectable mesh emission are disjoint emitter sets.
 // PBRT 4e: https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer
-// GGX VNDF: https://jcgt.org/published/0007/04/01/
-// Conservative triangle predicates: https://jcgt.org/published/0002/01/05/
+// Heitz 2018: https://jcgt.org/published/0007/04/01/
+// Conservative FP32 triangle edges: https://jcgt.org/published/0002/01/05/
 cbuffer PathFrame : register(b0)
 {
-    row_major float4x4 WorldFromClip,ClipFromWorld;
-    float4 FrameSize,RayParameters,BackgroundColor,MaterialParameters;
-    uint4 GeometryCounts,SurfaceCounts,Samples,Control;
+    row_major float4x4 InverseViewProjection, ViewProjection;
+    float4 Viewport, Trace, Background, Material;
+    uint4 SceneCounts, ShadingCounts, Sampling, Options;
+    uint4 Importance;
+    float4 EmitterSampling;
+    row_major float4x4 ReservoirPreviousViewProjection;
+    uint4 ReservoirControl;
+    float4 ReservoirSampling;
 };
-Texture2D<float4> CommittedMean : register(t0);
-Texture2D<float> RayDepth : register(t1);
-static const uint DiffuseMaterial=1,FlatFlag=1,CasterFlag=1,Directional=0,Point=1;
-static const float Pi=3.141592653589793,Center=0.5,MidDepth=0.5,BackgroundDepth=1;
-static const float WThreshold=1e-7,VectorThreshold=1e-16,UvThreshold=1e-8,AxisLimit=0.999;
-static const float FloatSpacing=1.1920928955078125e-7,EdgeBound=3*FloatSpacing/(1-3*FloatSpacing);
-static const float AlphaMinimum=0.0025,CosineMinimum=1e-6,DielectricReflectance=0.04,FresnelExponent=5;
-static const float DistanceMinimumSquared=0.01,LobeProbabilityFloor=0.05;
-static const float SurvivalFloor=0.05,SurvivalCeiling=0.95,HalfLimit=65504,HalfUlp=32;
-static const uint RouletteDepth=3;
-// PCG permutation/LCG constants; Jarzynski and Olano (2020).
+Texture2D<float4> PreviousMean : register(t0);
+Texture2D<float4> CenterDepth : register(t1);
+Texture2D<float4> ReservoirInput : register(t2);
+static const uint Lambertian = 1, FlatNormals = 1, ShadowCaster = 1, DirectionalLight = 0, PointLight = 1;
+static const float Pi = 3.141592653589793, PixelCenter = 0.5, InteriorDepth = 0.5, EmptyDepth = 1;
+static const float MinimumW = 1e-7, MinimumSquared = 1e-16, TangentEpsilon = 1e-8, ParallelAxis = 0.999;
+static const float Binary32Epsilon = 1.1920928955078125e-7, EdgeError = 3 * Binary32Epsilon / (1 - 3 * Binary32Epsilon);
+static const float MinimumAlpha = 0.0025, MinimumCosine = 1e-6, DielectricF0 = 0.04, SchlickPower = 5;
+static const float LightDistanceFloor = 0.01, MinimumLobeProbability = 0.05;
+static const float RouletteFloor = 0.05, RouletteCeiling = 0.95, HalfMaximum = 65504, HalfSpacing = 32;
+static const uint RouletteStartDepth = 3;
+// PCG RXS-M-XS permutation constants, not material tuning values.
+// Jarzynski and Olano, Hash Functions for GPU Rendering (2020).
 // https://jcgt.org/published/0009/03/02/
-static const uint RandomMultiplier=747796405u,RandomIncrement=2891336453u,OutputMultiplier=277803737u;
-static const uint DynamicShift=28,MinimumShift=4,OutputShift=22,MantissaShift=8;
-static const float RandomUnit=1.0/16777216.0;
-struct BvhNode { float4 Minimum,Maximum; uint4 Link; };
-struct Primitive { float4 P0,P1,P2,UV01,UV2; uint4 Identity; };
-struct AlphaMaterial { uint4 Diffuse,Opacity; float4 Factor; };
-struct CornerData { float4 N0,N1,N2,C0,C1,C2; };
-struct HitMaterial { float4 Base,Ambient,Specular,Emitted; uint4 ColorMap,NormalMap; };
-struct SceneLight { float4 PositionType,DirectionPower,ColorShadow,Shape; };
-StructuredBuffer<BvhNode> Hierarchy : register(t2);
-StructuredBuffer<Primitive> Geometry : register(t3);
-StructuredBuffer<AlphaMaterial> AlphaMaterials : register(t4);
-StructuredBuffer<float> AlphaAtlas : register(t5);
-StructuredBuffer<CornerData> Attributes : register(t6);
-StructuredBuffer<HitMaterial> HitMaterials : register(t7);
-StructuredBuffer<float4> ColorAtlas : register(t8);
-StructuredBuffer<SceneLight> SceneLights : register(t9);
-struct VertexOut { float4 Position:SV_POSITION; };
-VertexOut VSMain(uint vertex:SV_VertexID)
-{ VertexOut output; float2 corner=float2((vertex<<1)&2,vertex&2); output.Position=float4(corner*2-1,0,1); return output; }
-float3 Normalized(float3 v,float3 fallback)
+static const uint PcgMultiplier = 747796405u, PcgIncrement = 2891336453u, PcgOutputMultiplier = 277803737u;
+static const uint PcgDynamicShift = 28, PcgMinimumShift = 4, PcgOutputShift = 22, FloatDiscardBits = 8;
+static const float UnitIntervalScale = 1.0 / 16777216.0;
+struct Node
 {
-    float scale=max(abs(v.x),max(abs(v.y),abs(v.z))); if (!(scale>0) || !isfinite(scale)) return fallback;
-    v/=scale; return v*rsqrt(dot(v,v));
-}
-void AtlasFootprint(uint4 map,float2 uv,out uint4 address,out float2 fraction)
+    float4 Lower, Upper;
+    uint4 Links;
+};
+struct Triangle
 {
-    float2 position=frac(float2(uv.x,-uv.y))*map.yz-Center;
-    uint x=position.x<0 ? map.y-1 : uint(floor(position.x)),y=position.y<0 ? map.z-1 : uint(floor(position.y));
-    uint nextX=x+1==map.y ? 0 : x+1,nextY=y+1==map.z ? 0 : y+1;
-    address=map.x+uint4(y*map.y+x,y*map.y+nextX,nextY*map.y+x,nextY*map.y+nextX); fraction=frac(position);
-}
-float ReadAlpha(uint4 map,float2 uv)
+    float4 A, B, C, UVAB, UVC;
+    uint4 Metadata;
+};
+struct CoverageMaterial
 {
-    if (map.w==0) return 1; uint4 address; float2 f; AtlasFootprint(map,uv,address,f);
-    return lerp(lerp(AlphaAtlas[address.x],AlphaAtlas[address.y],f.x),lerp(AlphaAtlas[address.z],AlphaAtlas[address.w],f.x),f.y);
-}
-float3 ReadColor(uint4 map,float2 uv)
+    uint4 Diffuse, Opacity;
+    float4 Alpha;
+};
+struct Surface
 {
-    if (map.w==0) return 1; uint4 address; float2 f; AtlasFootprint(map,uv,address,f);
-    return lerp(lerp(ColorAtlas[address.x].rgb,ColorAtlas[address.y].rgb,f.x),lerp(ColorAtlas[address.z].rgb,ColorAtlas[address.w].rgb,f.x),f.y);
-}
-bool Slabs(BvhNode node,float3 start,float3 direction,float maximum)
+    float4 NormalA, NormalB, NormalC, ColorA, ColorB, ColorC;
+};
+struct SurfaceMaterial
 {
-    float enter=0,leave=maximum;
-    [unroll] for (uint axis=0;axis<3;++axis)
+    float4 Base, AmbientColor, Specular, Emission;
+    uint4 Diffuse, Normal;
+    float4 CoatSheen, Anisotropy;
+};
+#ifndef EVANS_SPOT_CONE_WINDOW
+#define EVANS_SPOT_CONE_WINDOW
+// Smooth punctual cone attenuation; directions point from the emitter outward.
+float SpotConeWindow(float kind, float3 emission, float3 toLight, float2 cone)
+{
+    if (kind < 2.5 || kind > 3.5)
     {
-        if (direction[axis]==0)
-        { if (start[axis]<node.Minimum[axis] || start[axis]>node.Maximum[axis]) return false; }
+        return 1.0;
+    }
+    float cosine = -dot(emission, toLight) * rsqrt(max(dot(emission, emission) * dot(toLight, toLight), 1.0e-20));
+    if (cone.x == cone.y)
+    {
+        return cosine >= cone.y ? 1.0 : 0.0;
+    }
+    float weight = clamp((cosine - cone.y) / (cone.x - cone.y), 0.0, 1.0);
+    return weight * weight;
+}
+#endif
+
+struct Light
+{
+    float4 PositionType, DirectionIntensity, ColorShadow, Area;
+};
+StructuredBuffer<Node> Nodes : register(t3);
+StructuredBuffer<Triangle> Triangles : register(t4);
+StructuredBuffer<CoverageMaterial> CoverageMaterials : register(t5);
+StructuredBuffer<float> AlphaTexels : register(t6);
+StructuredBuffer<Surface> Surfaces : register(t7);
+StructuredBuffer<SurfaceMaterial> SurfaceMaterials : register(t8);
+StructuredBuffer<float4> ColorTexels : register(t9);
+StructuredBuffer<Light> Lights : register(t10);
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
+ScreenVertex VSMain(uint index : SV_VertexID)
+{
+    float2 p = float2((index << 1) & 2, index & 2);
+    ScreenVertex v;
+    v.Position = float4(p * 2 - 1, 0, 1);
+    return v;
+}
+float3 Unit(float3 value, float3 fallback)
+{
+    float scale = max(abs(value.x), max(abs(value.y), abs(value.z)));
+    if (!(scale > 0) || !isfinite(scale))
+    {
+        return fallback;
+    }
+    value /= scale;
+    return value * rsqrt(dot(value, value));
+}
+void TexelCoordinates(uint4 image, float2 uv, out uint4 indices, out float2 blend)
+{
+    float2 p = frac(float2(uv.x, -uv.y)) * image.yz - PixelCenter;
+    uint2 a = uint2(p.x < 0 ? image.y - 1 : uint(floor(p.x)), p.y < 0 ? image.z - 1 : uint(floor(p.y)));
+    uint2 b = uint2(a.x + 1 == image.y ? 0 : a.x + 1, a.y + 1 == image.z ? 0 : a.y + 1);
+    indices = image.x + uint4(a.y * image.y + a.x, a.y * image.y + b.x, b.y * image.y + a.x, b.y * image.y + b.x);
+    blend = frac(p);
+}
+float Alpha(uint4 image, float2 uv)
+{
+    if (!image.w)
+    {
+        return 1;
+    }
+    uint4 p;
+    float2 t;
+    TexelCoordinates(image, uv, p, t);
+    return lerp(lerp(AlphaTexels[p.x], AlphaTexels[p.y], t.x), lerp(AlphaTexels[p.z], AlphaTexels[p.w], t.x), t.y);
+}
+float3 TextureRGB(uint4 image, float2 uv)
+{
+    if (!image.w)
+    {
+        return 1;
+    }
+    uint4 p;
+    float2 t;
+    TexelCoordinates(image, uv, p, t);
+    return lerp(lerp(ColorTexels[p.x].rgb, ColorTexels[p.y].rgb, t.x),
+                lerp(ColorTexels[p.z].rgb, ColorTexels[p.w].rgb, t.x), t.y);
+}
+#define EVANS_TRACE_SHADOW_COVERAGE 1
+#include "SceneRayQuery.hlsli"
+#undef EVANS_TRACE_SHADOW_COVERAGE
+#include "MaterialTangent.hlsli"
+
+#define EVANS_SHEEN_ATLAS ColorTexels
+#include "LayeredMaterial.hlsli"
+#undef EVANS_SHEEN_ATLAS
+
+#include "MaterialSampling.hlsli"
+
+struct HitSurface
+{
+    float3 Position, Normal, Geometric, Diffuse, Specular, Emission, AmbientColor;
+    float Shininess, Opacity, IOR;
+    float4 CoatSheen, Anisotropy;
+};
+HitSurface ReadHit(Hit hit, float3 origin, float3 ray)
+{
+    Triangle t = Triangles[hit.Index];
+    Surface s = Surfaces[hit.Index];
+    SurfaceMaterial m = SurfaceMaterials[t.Metadata.x];
+    float3 w = hit.Weights;
+    float2 uv = t.UVAB.xy * w.x + t.UVAB.zw * w.y + t.UVC.xy * w.z;
+    float3 edgeB = t.B.xyz - t.A.xyz, edgeC = t.C.xyz - t.A.xyz;
+    HitSurface result;
+    result.Position = origin + ray * hit.Distance;
+    result.Geometric = Unit(cross(Unit(edgeB, float3(1, 0, 0)), Unit(edgeC, float3(0, 1, 0))), float3(0, 0, 1));
+    float3 normal = (Options.y & FlatNormals)
+                        ? result.Geometric
+                        : Unit(s.NormalA.xyz * w.x + s.NormalB.xyz * w.y + s.NormalC.xyz * w.z, result.Geometric);
+    if (dot(result.Geometric, ray) > 0)
+    {
+        normal = -normal;
+    }
+    if (m.Normal.w)
+    {
+        float2 uvB = float2(t.UVAB.z - t.UVAB.x, t.UVAB.y - t.UVAB.w),
+               uvC = float2(t.UVC.x - t.UVAB.x, t.UVAB.y - t.UVC.y);
+        float determinant = uvB.x * uvC.y - uvB.y * uvC.x;
+        if (abs(determinant) >= TangentEpsilon)
+        {
+            float3 tangent = (edgeB * uvC.y - edgeC * uvB.y) / determinant,
+                   sourceBitangent = (edgeC * uvB.x - edgeB * uvC.x) / determinant;
+            float3 helper = abs(normal.y) < ParallelAxis ? float3(0, 1, 0) : float3(1, 0, 0);
+            tangent = Unit(tangent - normal * dot(normal, tangent), Unit(cross(helper, normal), float3(1, 0, 0)));
+            float3 crossed = cross(normal, tangent), bitangent = crossed * (dot(crossed, sourceBitangent) < 0 ? -1 : 1);
+            float3 mapped = TextureRGB(m.Normal, uv) * 2 - 1;
+            normal = Unit(tangent * mapped.x + bitangent * mapped.y + normal * mapped.z, normal);
+        }
+    }
+    result.Normal = normal;
+    result.Diffuse =
+        max((s.ColorA.rgb * w.x + s.ColorB.rgb * w.y + s.ColorC.rgb * w.z) * m.Base.rgb * TextureRGB(m.Diffuse, uv), 0);
+    result.Specular = m.Specular.rgb;
+    result.Shininess = m.Specular.w;
+    result.Emission = m.Emission.rgb;
+    result.AmbientColor = m.AmbientColor.rgb;
+    result.Opacity = clamp(m.Base.w * (t.A.w * w.x + t.B.w * w.y + t.C.w * w.z), 0.0, 1.0);
+    result.IOR = m.Emission.w;
+    result.CoatSheen = m.CoatSheen;
+    result.Anisotropy =
+        PackSurfaceAnisotropy(result.Normal, edgeB, edgeC, t.UVAB.zw - t.UVAB.xy, t.UVC.xy - t.UVAB.xy, m.Anisotropy);
+    return result;
+}
+
+uint Permute(uint value)
+{
+    uint state = value * PcgMultiplier + PcgIncrement;
+    uint word = ((state >> ((state >> PcgDynamicShift) + PcgMinimumShift)) ^ state) * PcgOutputMultiplier;
+    return (word >> PcgOutputShift) ^ word;
+}
+float Random(inout uint state)
+{
+    state = state * PcgMultiplier + PcgIncrement;
+    uint word = ((state >> ((state >> PcgDynamicShift) + PcgMinimumShift)) ^ state) * PcgOutputMultiplier;
+    return float(((word >> PcgOutputShift) ^ word) >> FloatDiscardBits) * UnitIntervalScale;
+}
+float2 Random2(inout uint state)
+{
+    float a = Random(state), b = Random(state);
+    return float2(a, b);
+}
+float3 Fresnel(float3 f0, float cosine)
+{
+    return f0 + (1 - f0) * pow(1 - saturate(cosine), SchlickPower);
+}
+float SmithG1(float cosine, float alpha)
+{
+    return 2 * cosine / max(cosine + sqrt(alpha * alpha + (1 - alpha * alpha) * cosine * cosine), MinimumCosine);
+}
+float Distribution(float cosine, float alpha)
+{
+    float a2 = alpha * alpha, d = cosine * cosine * (a2 - 1) + 1;
+    return a2 / (Pi * d * d);
+}
+float SpecularProbability(float3 albedo)
+{
+    if (Options.x == Lambertian)
+    {
+        return 0;
+    }
+    float3 f0 = lerp(DielectricF0.xxx, albedo, Material.y);
+    float specular = max(f0.x, max(f0.y, f0.z));
+    float3 kd = (1 - f0) * (1 - Material.y) * albedo;
+    float diffuse = max(kd.x, max(kd.y, kd.z));
+    if (diffuse <= 0)
+    {
+        return 1;
+    }
+    return clamp(specular / (specular + diffuse), MinimumLobeProbability, 1 - MinimumLobeProbability);
+}
+float3 EvaluateBSDF(HitSurface surface, float3 view, float3 incoming, out float pdf)
+{
+    float3 normal = surface.Normal, albedo = clamp(surface.Diffuse, 0.0, 1.0);
+    pdf = 0.0;
+    float nv = dot(normal, view), nl = dot(normal, incoming);
+    if (nv <= 0.0 || nl <= 0.0)
+    {
+        return float3(0, 0, 0);
+    }
+    if (Options.x == Lambertian)
+    {
+        pdf = nl * 0.318309886183791;
+        return albedo * pdf;
+    }
+    float3 probability = RayLobeProbabilities(SpecularProbability(albedo), surface.CoatSheen);
+    pdf = RayLobePdf(normal, view, incoming, Material.x, surface.CoatSheen, surface.Anisotropy, probability);
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, Material.y);
+    LobeResponse lobes = EvaluateSurfaceLobes(normal, view, incoming, albedo, f0, Material.x, Material.y,
+                                              surface.CoatSheen, surface.Anisotropy);
+    return (lobes.Diffuse * albedo + lobes.Specular) * nl;
+}
+void Basis(float3 normal, out float3 tangent, out float3 bitangent)
+{
+    float3 helper = abs(normal.x) < abs(normal.y) ? float3(1, 0, 0) : float3(0, 1, 0);
+    tangent = Unit(cross(helper, normal), float3(1, 0, 0));
+    bitangent = cross(normal, tangent);
+}
+float3 VisibleNormal(float3 view, float alpha, float2 xi)
+{
+    float3 stretched = Unit(float3(alpha * view.xy, view.z), float3(0, 0, 1));
+    float lens = dot(stretched.xy, stretched.xy);
+    float3 t = lens > 0 ? float3(-stretched.y, stretched.x, 0) / sqrt(lens) : float3(1, 0, 0);
+    float3 b = cross(stretched, t);
+    float radius = sqrt(xi.x), angle = 2 * Pi * xi.y;
+    float x = radius * cos(angle), y = radius * sin(angle), blend = (1 + stretched.z) / 2;
+    y = lerp(sqrt(max(0, 1 - x * x)), y, blend);
+    float3 normal = t * x + b * y + stretched * sqrt(max(0, 1 - x * x - y * y));
+    return Unit(float3(alpha * normal.xy, max(normal.z, 0)), float3(0, 0, 1));
+}
+bool Scatter(HitSurface surface, float3 view, inout uint randomState, out float3 incoming, out float3 weight)
+{
+    float3 albedo = clamp(surface.Diffuse, 0.0, 1.0);
+    float3 probability = Options.x == Lambertian ? float3(1, 0, 0)
+                                                 : RayLobeProbabilities(SpecularProbability(albedo), surface.CoatSheen);
+    float choice = Random(randomState);
+    float2 xi = Random2(randomState);
+    incoming =
+        RayLobeSample(surface.Normal, view, Material.x, surface.CoatSheen, surface.Anisotropy, probability, choice, xi);
+    float pdf;
+    float3 value = EvaluateBSDF(surface, view, incoming, pdf);
+    weight = 0;
+    if (!(pdf > 0) || dot(surface.Geometric, incoming) * dot(surface.Geometric, view) <= 0)
+    {
+        return false;
+    }
+    weight = value / pdf;
+    return all(isfinite(weight)) && any(weight > 0);
+}
+float3 OffsetOrigin(HitSurface surface, float3 direction)
+{
+    return surface.Position + surface.Geometric * (dot(surface.Geometric, direction) >= 0 ? Trace.y : -Trace.y);
+}
+float3 AnalyticLight(HitSurface surface, float3 view, uint index, inout uint randomState)
+{
+    Light light = Lights[index];
+    uint type = uint(light.PositionType.w);
+    bool distant = type == DirectionalLight,
+         rectangle = type != DirectionalLight && (type != PointLight && int(type) != 3);
+    float3 source = light.PositionType.xyz, emitterNormal = Unit(light.DirectionIntensity.xyz, float3(0, -1, 0));
+    float measure = 1;
+    if (rectangle)
+    {
+        float3 helper = abs(emitterNormal.y) < ParallelAxis ? float3(0, 1, 0) : float3(1, 0, 0);
+        float3 tangent = Unit(cross(helper, emitterNormal), float3(1, 0, 0)), bitangent = cross(emitterNormal, tangent);
+        float2 offset = Random2(randomState) - PixelCenter;
+        source += tangent * (offset.x * light.Area.x) + bitangent * (offset.y * light.Area.y);
+        // Legacy rectangles store normalized power; physical rectangles store radiance.
+        measure = light.Area.w > 0 ? abs(light.Area.x * light.Area.y) : 1;
+    }
+    float3 displacement =
+        distant ? Unit(light.DirectionIntensity.xyz, float3(0, 1, 0)) * Trace.z : source - surface.Position;
+    float squared = dot(displacement, displacement);
+    if (!(squared > MinimumSquared))
+    {
+        return float3(0, 0, 0);
+    }
+    float distance = sqrt(squared);
+    float3 incoming = displacement / distance;
+    if (dot(surface.Geometric, incoming) * dot(surface.Geometric, view) <= 0)
+    {
+        return float3(0, 0, 0);
+    }
+    float attenuation = 1;
+    if (!distant)
+    {
+        float window = 1;
+        if (light.Area.z > 0)
+        {
+            float ratio = distance / (light.Area.z > 0 ? light.Area.z : 1.0);
+            window = saturate(1 - ratio * ratio * ratio * ratio);
+            window *= window;
+        }
+        attenuation = window / max(squared, LightDistanceFloor);
+        attenuation *= SpotConeWindow(light.PositionType.w, light.DirectionIntensity.xyz,
+                                      light.PositionType.xyz - surface.Position, light.Area.xy);
+    }
+    if (rectangle)
+    {
+        attenuation *= max(dot(emitterNormal, -incoming), 0) * measure;
+    }
+    if (!(attenuation > 0))
+    {
+        return float3(0, 0, 0);
+    }
+    Hit blocker;
+    if (Options.z != 0 && light.ColorShadow.w > 0 &&
+        TraceScene(OffsetOrigin(surface, incoming), incoming, max(distance - Trace.y, 0), true, blocker))
+    {
+        return float3(0, 0, 0);
+    }
+    float pdf;
+    return EvaluateBSDF(surface, view, incoming, pdf) * max(light.ColorShadow.rgb, 0) *
+           max(light.DirectionIntensity.w, 0) * attenuation;
+}
+float3 DirectLighting(HitSurface surface, float3 view, inout uint randomState)
+{
+    if (ShadingCounts.w == 0u)
+    {
+        return float3(0, 0, 0);
+    }
+    if (ReservoirControl.x != 0u)
+    {
+        uint index = min(uint(Random(randomState) * float(ShadingCounts.w)), ShadingCounts.w - 1u);
+        return AnalyticLight(surface, view, index, randomState) * float(ShadingCounts.w);
+    }
+    float3 sum = float3(0, 0, 0);
+    [loop] for (uint index = 0u; index < ShadingCounts.w; ++index) sum +=
+        AnalyticLight(surface, view, index, randomState);
+    return sum;
+}
+bool Unproject(float2 uv, float depth, out float3 surfacePoint)
+{
+    float4 homogeneous = mul(InverseViewProjection, float4(uv.x * 2 - 1, 1 - uv.y * 2, depth, 1));
+    surfacePoint = 0;
+    if (!(abs(homogeneous.w) > MinimumW))
+    {
+        return false;
+    }
+    surfacePoint = homogeneous.xyz / homogeneous.w;
+    return all(isfinite(surfacePoint));
+}
+bool PrimaryRay(float2 pixel, out float3 origin, out float3 direction, out float maximum)
+{
+    float2 uv = pixel * Viewport.zw;
+    float3 interior, farPoint;
+    direction = 0;
+    maximum = Trace.x;
+    if (!Unproject(uv, 0, origin) || !Unproject(uv, InteriorDepth, interior))
+    {
+        return false;
+    }
+    direction = Unit(interior - origin, 0);
+    if (!(dot(direction, direction) > 0))
+    {
+        return false;
+    }
+    if (Unproject(uv, 1, farPoint))
+    {
+        maximum = min(maximum, length(farPoint - origin));
+    }
+    return maximum > 0;
+}
+#define LIGHT_CONTEXT
+#define LIGHT_ARGS
+#define LIGHT_IMPORTANCE Importance
+#define LIGHT_WEIGHTS EmitterSampling
+#define LIGHT_BACKGROUND Background
+#define LIGHT_TRACE Trace
+#define LIGHT_TRIANGLE_COUNT SceneCounts.y
+#define LIGHT_RANDOM(s) Random(s)
+#define LIGHT_RANDOM2(s) Random2(s)
+#define LIGHT_SURFACE HitSurface
+#define LIGHT_HIT Hit
+#define LIGHT_ORIGIN(s, d) OffsetOrigin(s, d)
+#define LIGHT_BSDF(s, v, d, p) EvaluateBSDF(s, v, d, p)
+#define LIGHT_TRACE_SCENE(o, d, m, h) TraceScene(o, d, m, false, h)
+float3 LightAtlas(uint index LIGHT_CONTEXT)
+{
+    return ColorTexels[index].rgb;
+}
+struct EmitterTriangle
+{
+    float3 A, B, C;
+};
+EmitterTriangle LightTriangle(uint index LIGHT_CONTEXT)
+{
+    Triangle t = Triangles[index];
+    EmitterTriangle e;
+    e.A = t.A.xyz;
+    e.B = t.B.xyz;
+    e.C = t.C.xyz;
+    return e;
+}
+float3 LightEmission(uint index, float3 bary, float3 direction LIGHT_CONTEXT)
+{
+    Triangle t = Triangles[index];
+    CoverageMaterial cutout = CoverageMaterials[t.Metadata.x];
+    float vertexAlpha = dot(bary, float3(t.A.w, t.B.w, t.C.w));
+    float2 uv = t.UVAB.xy * bary.x + t.UVAB.zw * bary.y + t.UVC.xy * bary.z;
+    float coverage = vertexAlpha * cutout.Alpha.x * Alpha(cutout.Diffuse, uv) * Alpha(cutout.Opacity, uv);
+    if (coverage < cutout.Alpha.y)
+    {
+        return (float3)0.0;
+    }
+    float3 emission = SurfaceMaterials[t.Metadata.x].Emission.rgb;
+    float opacity = clamp(SurfaceMaterials[t.Metadata.x].Base.w * vertexAlpha, 0.0, 1.0);
+    return emission * opacity;
+}
+
+// One sample from the environment/emissive mixture is paired with the BSDF
+// continuation using the power heuristic. Analytic lights remain a disjoint set.
+float LightMIS(float own, float other)
+{
+    if (own < 0.0)
+    {
+        return 1.0;
+    }
+    if (own <= 0.0)
+    {
+        return 0.0;
+    }
+    float ratio = other / own;
+    return 1.0 / (1.0 + ratio * ratio);
+}
+uint ImportanceIndex(uint offset, uint count, float xi LIGHT_CONTEXT)
+{
+    uint low = 0u, high = count;
+    while (low < high)
+    {
+        uint middle = low + (high - low) / 2u;
+        if (LightAtlas(offset + middle LIGHT_ARGS).x <= xi)
+        {
+            low = middle + 1u;
+        }
         else
         {
-            float lower=(node.Minimum[axis]-start[axis])/direction[axis],upper=(node.Maximum[axis]-start[axis])/direction[axis];
-            enter=max(enter,min(lower,upper)); leave=min(leave,max(lower,upper)); if (enter>leave) return false;
+            high = middle;
         }
     }
-    return true;
+    return min(low, count - 1u);
 }
-float EdgeFunction(float2 a,float2 b)
-{ precise float positive=a.x*b.y,negative=a.y*b.x; precise float edge=positive-negative; return abs(edge)<=EdgeBound*(abs(positive)+abs(negative)) ? 0 : edge; }
-bool HitPrimitive(Primitive p,float3 start,float3 direction,float maximum,out float distance,out float3 barycentric)
+float3 EnvironmentDirection(uint face, float2 uv)
 {
-    distance=0; barycentric=0; uint major=abs(direction.x)>abs(direction.y) ? 0 : 1;
-    if (abs(direction.z)>abs(direction[major])) major=2;
-    uint horizontal=(major+1)%3,vertical=(horizontal+1)%3;
-    float3 a=p.P0.xyz-start,b=p.P1.xyz-start,c=p.P2.xyz-start;
-    float2 shear=float2(direction[horizontal],direction[vertical])/direction[major];
-    precise float2 q0=float2(a[horizontal],a[vertical])-a[major]*shear;
-    precise float2 q1=float2(b[horizontal],b[vertical])-b[major]*shear,q2=float2(c[horizontal],c[vertical])-c[major]*shear;
-    float3 edges=float3(EdgeFunction(q1,q2),EdgeFunction(q2,q0),EdgeFunction(q0,q1));
-    if (any(edges<0) && any(edges>0)) return false;
-    float sum=edges.x+edges.y+edges.z; if (sum==0) return false;
-    distance=dot(edges,float3(a[major],b[major],c[major]))/(sum*direction[major]);
-    if (!(distance>0 && distance<=maximum)) return false; barycentric=edges/sum; return true;
-}
-struct Intersection { uint PrimitiveIndex; float Distance; float3 Barycentric; };
-bool Traverse(float3 start,float3 direction,float maximum,bool visibilityOnly,out Intersection closest)
-{
-    closest.PrimitiveIndex=0; closest.Distance=maximum; closest.Barycentric=0;
-    bool accepted=false; uint index=0;
-    [loop] while (index<GeometryCounts.x)
+    float2 p = uv * 2.0 - 1.0;
+    float3 d;
+    if (face == 0u)
     {
-        BvhNode node=Hierarchy[index];
-        if (!Slabs(node,start,direction,closest.Distance)) { index=node.Link.w; continue; }
-        if (node.Link.z==0) { index=node.Link.x; continue; }
-        [loop] for (uint local=0;local<node.Link.z;++local)
-        {
-            uint primitiveIndex=node.Link.y+local; Primitive p=Geometry[primitiveIndex];
-            if (visibilityOnly && (p.Identity.w&CasterFlag)==0) continue;
-            float distance; float3 barycentric;
-            if (!HitPrimitive(p,start,direction,closest.Distance,distance,barycentric)) continue;
-            AlphaMaterial material=AlphaMaterials[p.Identity.x];
-            if (visibilityOnly || material.Factor.y>0.0)
-            {
-                float2 uv=p.UV01.xy*barycentric.x+p.UV01.zw*barycentric.y+p.UV2.xy*barycentric.z;
-                float coverage=saturate(dot(barycentric,float3(p.P0.w,p.P1.w,p.P2.w))*material.Factor.x*
-                    ReadAlpha(material.Diffuse,uv)*ReadAlpha(material.Opacity,uv));
-                if (coverage<material.Factor.y || (visibilityOnly && coverage<=0.0)) continue;
-            }
-            closest.PrimitiveIndex=primitiveIndex; closest.Distance=distance; closest.Barycentric=barycentric; accepted=true;
-            if (visibilityOnly) return true;
-        }
-        index=node.Link.w;
+        d = float3(1.0, -p.y, -p.x);
     }
-    return accepted;
-}
-struct MaterialPoint { float3 Position,N,Ng,Kd,Ks,Ka,Emission; float Exponent,Opacity,IOR; };
-MaterialPoint EvaluateMaterial(Intersection hit,float3 start,float3 direction)
-{
-    Primitive primitive=Geometry[hit.PrimitiveIndex]; CornerData corners=Attributes[hit.PrimitiveIndex];
-    HitMaterial material=HitMaterials[primitive.Identity.x]; float3 bary=hit.Barycentric;
-    float2 uv=primitive.UV01.xy*bary.x+primitive.UV01.zw*bary.y+primitive.UV2.xy*bary.z;
-    float3 ab=primitive.P1.xyz-primitive.P0.xyz,ac=primitive.P2.xyz-primitive.P0.xyz;
-    MaterialPoint surfacePoint; surfacePoint.Position=start+direction*hit.Distance;
-    surfacePoint.Ng=Normalized(cross(Normalized(ab,float3(1,0,0)),Normalized(ac,float3(0,1,0))),float3(0,0,1));
-    surfacePoint.N=(Control.y&FlatFlag) ? surfacePoint.Ng : Normalized(corners.N0.xyz*bary.x+corners.N1.xyz*bary.y+corners.N2.xyz*bary.z,surfacePoint.Ng);
-    if (dot(surfacePoint.Ng,direction)>0) surfacePoint.N=-surfacePoint.N;
-    if (material.NormalMap.w)
+    else if (face == 1u)
     {
-        float2 st1=float2(primitive.UV01.z-primitive.UV01.x,primitive.UV01.y-primitive.UV01.w);
-        float2 st2=float2(primitive.UV2.x-primitive.UV01.x,primitive.UV01.y-primitive.UV2.y);
-        float determinant=st1.x*st2.y-st1.y*st2.x;
-        if (abs(determinant)>=UvThreshold)
-        {
-            float3 tangent=(ab*st2.y-ac*st1.y)/determinant,sourceBitangent=(ac*st1.x-ab*st2.x)/determinant;
-            float3 axis=abs(surfacePoint.N.y)<AxisLimit ? float3(0,1,0) : float3(1,0,0);
-            tangent=Normalized(tangent-surfacePoint.N*dot(tangent,surfacePoint.N),Normalized(cross(axis,surfacePoint.N),float3(1,0,0)));
-            float3 bitangent=cross(surfacePoint.N,tangent); bitangent*=dot(bitangent,sourceBitangent)<0 ? -1 : 1;
-            float3 mapped=ReadColor(material.NormalMap,uv)*2-1;
-            surfacePoint.N=Normalized(tangent*mapped.x+bitangent*mapped.y+surfacePoint.N*mapped.z,surfacePoint.N);
-        }
+        d = float3(-1.0, -p.y, p.x);
     }
-    surfacePoint.Kd=max((corners.C0.rgb*bary.x+corners.C1.rgb*bary.y+corners.C2.rgb*bary.z)*material.Base.rgb*ReadColor(material.ColorMap,uv),0);
-    surfacePoint.Ks=material.Specular.rgb; surfacePoint.Exponent=material.Specular.w; surfacePoint.Ka=material.Ambient.rgb; surfacePoint.Emission=material.Emitted.rgb;
-    surfacePoint.Opacity=clamp(material.Base.w*(primitive.P0.w*bary.x+primitive.P1.w*bary.y+primitive.P2.w*bary.z),0.0,1.0); surfacePoint.IOR=material.Emitted.w;
-    return surfacePoint;
-}
-
-uint Hash(uint inputValue)
-{
-    uint state=inputValue*RandomMultiplier+RandomIncrement;
-    uint word=((state>>((state>>DynamicShift)+MinimumShift))^state)*OutputMultiplier;
-    return (word>>OutputShift)^word;
-}
-
-float Next(inout uint state)
-{
-    state=state*RandomMultiplier+RandomIncrement;
-    uint word=((state>>((state>>DynamicShift)+MinimumShift))^state)*OutputMultiplier;
-    return float(((word>>OutputShift)^word)>>MantissaShift)*RandomUnit;
-}
-float2 Next2(inout uint state) { float x=Next(state),y=Next(state); return float2(x,y); }
-float3 Schlick(float3 f0,float cosine)
-{ return f0+(1-f0)*pow(1-saturate(cosine),FresnelExponent); }
-float Masking(float cosine,float alpha)
-{ return 2*cosine/max(cosine+sqrt(alpha*alpha+(1-alpha*alpha)*cosine*cosine),CosineMinimum); }
-float Ndf(float nh,float alpha)
-{ float squared=alpha*alpha,denominator=nh*nh*(squared-1)+1; return squared/(Pi*denominator*denominator); }
-float LobeProbability(float3 diffuse)
-{
-    if (Control.x==DiffuseMaterial) return 0;
-    float3 specular=lerp(DielectricReflectance.xxx,diffuse,MaterialParameters.y);
-    float3 lambert=(1-specular)*(1-MaterialParameters.y)*diffuse;
-    float s=max(specular.x,max(specular.y,specular.z)),d=max(lambert.x,max(lambert.y,lambert.z));
-    return d<=0 ? 1 : clamp(s/(s+d),LobeProbabilityFloor,1-LobeProbabilityFloor);
-}
-float3 Response(float3 diffuse,float3 normal,float3 outgoing,float3 incoming,out float density)
-{
-    density=0; float nv=dot(normal,outgoing),nl=dot(normal,incoming);
-    if (nv<=0 || nl<=0) return 0;
-    if (Control.x==DiffuseMaterial) { density=nl/Pi; return diffuse*density; }
-    float3 halfDirection=Normalized(outgoing+incoming,normal);
-    float alpha=max(MaterialParameters.x*MaterialParameters.x,AlphaMinimum);
-    float distribution=Ndf(saturate(dot(normal,halfDirection)),alpha),g=Masking(nv,alpha);
-    density=lerp(nl/Pi,distribution*g/max(4*nv,CosineMinimum),LobeProbability(diffuse));
-    float3 f=Schlick(lerp(DielectricReflectance.xxx,diffuse,MaterialParameters.y),dot(outgoing,halfDirection));
-    return (1-f)*(1-MaterialParameters.y)*diffuse*(nl/Pi)+f*distribution*g*Masking(nl,alpha)/max(4*nv,CosineMinimum);
-}
-void TangentFrame(float3 normal,out float3 tangent,out float3 bitangent)
-{
-    float3 axis=abs(normal.x)<abs(normal.y) ? float3(1,0,0) : float3(0,1,0);
-    tangent=Normalized(cross(axis,normal),float3(1,0,0)); bitangent=cross(normal,tangent);
-}
-float3 SampleVisible(float3 view,float alpha,float2 xi)
-{
-    float3 stretched=Normalized(float3(view.xy*alpha,view.z),float3(0,0,1));
-    float len=dot(stretched.xy,stretched.xy);
-    float3 t=len>0 ? float3(-stretched.y,stretched.x,0)/sqrt(len) : float3(1,0,0),b=cross(stretched,t);
-    float radius=sqrt(xi.x),angle=2*Pi*xi.y,x=radius*cos(angle),y=radius*sin(angle);
-    y=lerp(sqrt(max(0,1-x*x)),y,(1+stretched.z)/2);
-    float3 projected=t*x+b*y+stretched*sqrt(max(0,1-x*x-y*y));
-    return Normalized(float3(projected.xy*alpha,max(projected.z,0)),float3(0,0,1));
-}
-bool ContinuePath(MaterialPoint surfacePoint,float3 outgoing,inout uint state,out float3 incoming,out float3 weight)
-{
-    float3 diffuse=saturate(surfacePoint.Kd),tangent,bitangent; TangentFrame(surfacePoint.N,tangent,bitangent);
-    float choice=Next(state); float2 xi=Next2(state);
-    if (choice<LobeProbability(diffuse))
+    else if (face == 2u)
     {
-        float3 localView=float3(dot(outgoing,tangent),dot(outgoing,bitangent),dot(outgoing,surfacePoint.N));
-        float3 h=SampleVisible(localView,max(MaterialParameters.x*MaterialParameters.x,AlphaMinimum),xi);
-        incoming=Normalized(reflect(-outgoing,tangent*h.x+bitangent*h.y+surfacePoint.N*h.z),surfacePoint.N);
+        d = float3(p.x, 1.0, p.y);
+    }
+    else if (face == 3u)
+    {
+        d = float3(p.x, -1.0, -p.y);
+    }
+    else if (face == 4u)
+    {
+        d = float3(p.x, -p.y, 1.0);
     }
     else
     {
-        float radius=sqrt(xi.x),angle=2*Pi*xi.y;
-        incoming=tangent*(radius*cos(angle))+bitangent*(radius*sin(angle))+surfacePoint.N*sqrt(1-xi.x);
+        d = float3(-p.x, -p.y, -1.0);
     }
-    float density; float3 value=Response(diffuse,surfacePoint.N,outgoing,incoming,density); weight=0;
-    if (!(density>0) || dot(surfacePoint.Ng,outgoing)*dot(surfacePoint.Ng,incoming)<=0) return false;
-    weight=value/density; return all(isfinite(weight)) && any(weight>0);
+    return normalize(float3(d.x, d.y, -d.z));
 }
-float3 RayStart(MaterialPoint surfacePoint,float3 direction)
-{ return surfacePoint.Position+surfacePoint.Ng*(dot(surfacePoint.Ng,direction)>=0 ? RayParameters.y : -RayParameters.y); }
-float3 SampleLights(MaterialPoint surfacePoint,float3 outgoing,inout uint state)
+float3 EnvironmentCoordinate(float3 direction)
 {
-    float3 sum=0;
-    [loop] for (uint index=0;index<SurfaceCounts.w;++index)
+    float3 d = float3(direction.x, direction.y, -direction.z), a = abs(d);
+    float face, major;
+    float2 p;
+    if (a.x >= a.y && a.x >= a.z)
     {
-        SceneLight light=SceneLights[index]; uint type=uint(light.PositionType.w);
-        bool distant=type==Directional,rectangle=type!=Directional && type!=Point;
-        float3 emitter=light.PositionType.xyz,normal=Normalized(light.DirectionPower.xyz,float3(0,-1,0)); float measure=1;
-        if (rectangle)
-        {
-            float3 helper=abs(normal.y)<AxisLimit ? float3(0,1,0) : float3(1,0,0);
-            float3 tangent=Normalized(cross(helper,normal),float3(1,0,0)),bitangent=cross(normal,tangent);
-            float2 uv=Next2(state)-Center;
-            emitter+=tangent*(uv.x*light.Shape.x)+bitangent*(uv.y*light.Shape.y); measure=light.Shape.w>0 ? abs(light.Shape.x*light.Shape.y) : 1;
-        }
-        float3 delta=distant ? Normalized(light.DirectionPower.xyz,float3(0,1,0))*RayParameters.z : emitter-surfacePoint.Position;
-        float squared=dot(delta,delta); if (!(squared>VectorThreshold)) continue;
-        float distance=sqrt(squared); float3 incoming=delta/distance;
-        if (dot(surfacePoint.Ng,incoming)*dot(surfacePoint.Ng,outgoing)<=0) continue;
-        float attenuation=1;
-        if (!distant)
-        {
-            float window=1;
-            if (light.Shape.z>0) { float ratio=distance/(light.Shape.z>0 ? light.Shape.z : 1.0); window=saturate(1-ratio*ratio*ratio*ratio); window*=window; }
-            attenuation=window/max(squared,DistanceMinimumSquared);
-        }
-        if (rectangle) attenuation*=measure*max(dot(normal,-incoming),0);
-        if (!(attenuation>0)) continue;
-        Intersection occluder;
-        if (Control.z!=0 && light.ColorShadow.w>0 && Traverse(RayStart(surfacePoint,incoming),incoming,max(distance-RayParameters.y,0),true,occluder)) continue;
-        float density; sum+=Response(saturate(surfacePoint.Kd),surfacePoint.N,outgoing,incoming,density)*
-            max(light.ColorShadow.rgb,0)*max(light.DirectionPower.w,0)*attenuation;
+        major = a.x;
+        face = d.x >= 0.0 ? 0.0 : 1.0;
+        p = float2(d.x >= 0.0 ? -d.z : d.z, -d.y);
     }
-    return sum;
-}
-bool CameraPoint(float2 uv,float depth,out float3 surfacePoint)
-{
-    float4 h=mul(WorldFromClip,float4(uv.x*2-1,1-uv.y*2,depth,1)); surfacePoint=0;
-    if (!(abs(h.w)>WThreshold)) return false;
-    surfacePoint=h.xyz/h.w; return all(isfinite(surfacePoint));
-}
-bool CameraRay(float2 pixel,out float3 start,out float3 direction,out float maximum)
-{
-    float2 uv=pixel*FrameSize.zw; float3 middle,farPoint; direction=0; maximum=RayParameters.x;
-    if (!CameraPoint(uv,0,start) || !CameraPoint(uv,MidDepth,middle)) return false;
-    direction=Normalized(middle-start,0); if (!(dot(direction,direction)>0)) return false;
-    if (CameraPoint(uv,1,farPoint)) maximum=min(maximum,length(farPoint-start));
-    return maximum>0;
-}
-float4 Integrate(float2 pixel,inout uint state)
-{
-    float3 origin,direction; float maximum;
-    if (!CameraRay(pixel,origin,direction,maximum)) return BackgroundColor;
-    float3 result=0,throughput=1; float coverage=1;
-    [loop] for (uint depth=0;depth<Samples.z;++depth)
+    else if (a.y >= a.z)
     {
-        Intersection hit;
-        if (!Traverse(origin,direction,maximum,false,hit))
-        { result+=throughput*BackgroundColor.rgb; if (!depth) coverage=BackgroundColor.a; break; }
-        MaterialPoint surfacePoint=EvaluateMaterial(hit,origin,direction); float3 outgoing=-direction;
-        if (dot(surfacePoint.N,outgoing)<=0) surfacePoint.N=dot(surfacePoint.Ng,outgoing)>0 ? surfacePoint.Ng : -surfacePoint.Ng;
+        major = a.y;
+        face = d.y >= 0.0 ? 2.0 : 3.0;
+        p = float2(d.x, d.y >= 0.0 ? d.z : -d.z);
+    }
+    else
+    {
+        major = a.z;
+        face = d.z >= 0.0 ? 4.0 : 5.0;
+        p = float2(d.z >= 0.0 ? d.x : -d.x, -d.y);
+    }
+    return float3(p / max(major, 1e-10) * 0.5 + 0.5, face);
+}
+uint EnvironmentIndex(float3 coordinate LIGHT_CONTEXT)
+{
+    uint side = LIGHT_IMPORTANCE.w;
+    uint2 p = min(uint2(coordinate.xy * float(side)), (uint2)(side - 1u));
+    return (uint(coordinate.z) * side + p.y) * side + p.x;
+}
+float EnvironmentPDF(float3 direction LIGHT_CONTEXT)
+{
+    if (LIGHT_IMPORTANCE.w == 0u)
+    {
+        return LIGHT_WEIGHTS.x / (4.0 * Pi);
+    }
+    float3 coordinate = EnvironmentCoordinate(direction);
+    float2 p = coordinate.xy * 2.0 - 1.0;
+    float pmf = LightAtlas(LIGHT_IMPORTANCE.y + EnvironmentIndex(coordinate LIGHT_ARGS) LIGHT_ARGS).y;
+    float side = float(LIGHT_IMPORTANCE.w);
+    return LIGHT_WEIGHTS.x * pmf * side * side * pow(1.0 + dot(p, p), 1.5) * 0.25;
+}
+float3 EnvironmentEmission(float3 direction LIGHT_CONTEXT)
+{
+    if (LIGHT_IMPORTANCE.w == 0u)
+    {
+        return LIGHT_BACKGROUND.rgb;
+    }
+    return LightAtlas(LIGHT_IMPORTANCE.z + EnvironmentIndex(EnvironmentCoordinate(direction) LIGHT_ARGS) LIGHT_ARGS);
+}
+float EmissivePDF(uint index, float3 direction, float distance LIGHT_CONTEXT)
+{
+    if (LIGHT_WEIGHTS.y <= 0.0)
+    {
+        return 0.0;
+    }
+    float3 entry = LightAtlas(LIGHT_IMPORTANCE.x + index LIGHT_ARGS);
+    if (LIGHT_WEIGHTS.y <= 0.0 || entry.y <= 0.0 || entry.z <= 0.0)
+    {
+        return 0.0;
+    }
+    EmitterTriangle t = LightTriangle(index LIGHT_ARGS);
+    float3 n = normalize(cross(t.B - t.A, t.C - t.A));
+    return LIGHT_WEIGHTS.y * entry.y * distance * distance / max(entry.z * abs(dot(n, -direction)), 1e-20);
+}
+float3 SamplePhysicalLights(LIGHT_SURFACE surface, float3 view, bool continuation, inout uint state LIGHT_CONTEXT)
+{
+    if (LIGHT_WEIGHTS.x + LIGHT_WEIGHTS.y <= 0.0)
+    {
+        return (float3)0.0;
+    }
+    float3 direction = float3(0, 0, 0), radiance = float3(0, 0, 0);
+    float distance = LIGHT_TRACE.x;
+    bool environment = LIGHT_RANDOM(state) < LIGHT_WEIGHTS.x;
+    uint triangleIndex = 0u;
+    float3 bary = (float3)0.0;
+    if (environment)
+    {
+        float2 xi = LIGHT_RANDOM2(state);
+        if (LIGHT_IMPORTANCE.w == 0u)
+        {
+            float z = 1.0 - 2.0 * xi.x, radius = sqrt(max(0.0, 1.0 - z * z)), angle = 2.0 * Pi * xi.y;
+            direction = float3(radius * cos(angle), z, radius * sin(angle));
+        }
+        else
+        {
+            uint side = LIGHT_IMPORTANCE.w;
+            uint texel = ImportanceIndex(LIGHT_IMPORTANCE.y, 6u * side * side, LIGHT_RANDOM(state) LIGHT_ARGS);
+            uint face = texel / (side * side), local = texel % (side * side);
+            direction = EnvironmentDirection(face, (float2(local % side, local / side) + xi) / float(side));
+        }
+        radiance = EnvironmentEmission(direction LIGHT_ARGS);
+    }
+    else
+    {
+        triangleIndex = ImportanceIndex(LIGHT_IMPORTANCE.x, LIGHT_TRIANGLE_COUNT, LIGHT_RANDOM(state) LIGHT_ARGS);
+        EmitterTriangle t = LightTriangle(triangleIndex LIGHT_ARGS);
+        float2 xi = LIGHT_RANDOM2(state);
+        float root = sqrt(xi.x);
+        bary = float3(1.0 - root, root * (1.0 - xi.y), root * xi.y);
+        float3 delta = t.A * bary.x + t.B * bary.y + t.C * bary.z - surface.Position;
+        distance = length(delta);
+        if (distance <= LIGHT_TRACE.y * 2.0 || distance > LIGHT_TRACE.x)
+        {
+            return (float3)0.0;
+        }
+        direction = delta / distance;
+        radiance = LightEmission(triangleIndex, bary, direction LIGHT_ARGS);
+    }
+    if (dot(surface.Geometric, direction) * dot(surface.Geometric, view) <= 0.0)
+    {
+        return (float3)0.0;
+    }
+    float pdf =
+        environment ? EnvironmentPDF(direction LIGHT_ARGS) : EmissivePDF(triangleIndex, direction, distance LIGHT_ARGS);
+    if (pdf <= 0.0)
+    {
+        return (float3)0.0;
+    }
+    LIGHT_HIT blocker;
+    float3 origin = LIGHT_ORIGIN(surface, direction);
+    if (LIGHT_TRACE_SCENE(origin, direction, max(0.0, distance - LIGHT_TRACE.y * 2.0), blocker))
+    {
+        return (float3)0.0;
+    }
+    float bsdfPDF;
+    float3 response = LIGHT_BSDF(surface, view, direction, bsdfPDF);
+    return response * radiance * ((continuation ? LightMIS(pdf, bsdfPDF) : 1.0) / pdf);
+}
+
+float4 PathSample(float2 pixel, uint component, inout uint randomState)
+{
+    float3 origin, direction;
+    float maximum;
+    if (!PrimaryRay(pixel, origin, direction, maximum))
+    {
+        return component == 2u ? float4(0, 0, 0, Background.a) : Background;
+    }
+    float3 radiance = 0, throughput = 1;
+    float coverage = 1;
+    float previousPDF = -1.0;
+    [loop] for (uint depth = 0; depth < (component == 1u ? min(Sampling.z, 1u) : Sampling.z); ++depth)
+    {
+        Hit hit;
+        if (!TraceScene(origin, direction, maximum, false, hit))
+        {
+            if (component == 0u || (component == 1u && depth == 0u) || (component == 2u && depth > 0u))
+            {
+                radiance +=
+                    throughput * EnvironmentEmission(direction) * LightMIS(previousPDF, EnvironmentPDF(direction));
+            }
+            if (!depth)
+            {
+                coverage = Background.a;
+            }
+            break;
+        }
+        HitSurface surface = ReadHit(hit, origin, direction);
+        float3 view = -direction;
+        if (dot(surface.Normal, view) <= 0)
+        {
+            surface.Normal = dot(surface.Geometric, view) > 0 ? surface.Geometric : -surface.Geometric;
+        }
         // Fresnel branching traces both dielectric reflection and transmission.
         // Thin opacity uses stochastic coverage, preserving the unweighted expectation.
-        if (surfacePoint.IOR>1.0)
+        if (surface.IOR > 1.0)
         {
-            bool entering=dot(direction,surfacePoint.Ng)<0.0;
-            float3 face=entering?surfacePoint.Ng:-surfacePoint.Ng;
-            float eta=entering?1.0/surfacePoint.IOR:surfacePoint.IOR;
-            float f0=(surfacePoint.IOR-1.0)/(surfacePoint.IOR+1.0);f0*=f0;
-            float cosine=clamp(-dot(direction,face),0.0,1.0);
-            float fresnel=f0+(1.0-f0)*pow(1.0-cosine,5.0);
-            float3 transmitted=refract(direction,face,eta);
-            if (dot(transmitted,transmitted)<0.000001 || Next(state)<fresnel) direction=reflect(direction,face);
-            else { direction=transmitted;throughput*=clamp(surfacePoint.Kd,0.0,1.0)*(eta*eta); }
-            origin=RayStart(surfacePoint,direction);maximum=RayParameters.x;continue;
+            bool entering = dot(direction, surface.Geometric) < 0.0;
+            float3 face = entering ? surface.Geometric : -surface.Geometric;
+            float eta = entering ? 1.0 / surface.IOR : surface.IOR;
+            float f0 = (surface.IOR - 1.0) / (surface.IOR + 1.0);
+            f0 *= f0;
+            float cosine = clamp(-dot(direction, face), 0.0, 1.0);
+            float fresnel = f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
+            float3 transmitted = refract(direction, face, eta);
+            if (dot(transmitted, transmitted) < 0.000001 || Random(randomState) < fresnel)
+            {
+                direction = reflect(direction, face);
+            }
+            else
+            {
+                direction = transmitted;
+                throughput *= clamp(surface.Diffuse, 0.0, 1.0) * (eta * eta);
+            }
+            origin = OffsetOrigin(surface, direction);
+            maximum = Trace.x;
+            previousPDF = -1.0;
+            continue;
         }
-        if (surfacePoint.Opacity<1.0 && Next(state)>surfacePoint.Opacity)
-        { origin=RayStart(surfacePoint,direction);maximum=RayParameters.x;continue; }
-        result+=throughput*(surfacePoint.Emission+SampleLights(surfacePoint,outgoing,state));
-        if (depth+1==Samples.z) break;
-        float3 weight; if (!ContinuePath(surfacePoint,outgoing,state,direction,weight)) break;
-        throughput*=weight;
-        if (depth+1>=RouletteDepth)
+        if (surface.Opacity < 1.0 && Random(randomState) > surface.Opacity)
         {
-            float survival=clamp(max(throughput.x,max(throughput.y,throughput.z)),SurvivalFloor,SurvivalCeiling);
-            if (Next(state)>=survival) break;
-            throughput/=survival;
+            origin = OffsetOrigin(surface, direction);
+            maximum = Trace.x;
+            previousPDF = -1.0;
+            continue;
         }
-        origin=RayStart(surfacePoint,direction); maximum=RayParameters.x;
+        float3 vertexRadiance =
+            throughput * (surface.Emission * LightMIS(previousPDF, EmissivePDF(hit.Index, direction, hit.Distance)) +
+                          DirectLighting(surface, view, randomState) +
+                          SamplePhysicalLights(surface, view, depth + 1 < Sampling.z, randomState));
+        if (component == 0u || (component == 1u && depth == 0u) || (component == 2u && depth > 0u))
+        {
+            radiance += vertexRadiance;
+        }
+        if (depth + 1 == Sampling.z)
+        {
+            break;
+        }
+        float3 weight;
+        if (!Scatter(surface, view, randomState, direction, weight))
+        {
+            break;
+        }
+        EvaluateBSDF(surface, view, direction, previousPDF);
+        throughput *= weight;
+        if (depth + 1 >= RouletteStartDepth)
+        {
+            float survival = clamp(max(throughput.x, max(throughput.y, throughput.z)), RouletteFloor, RouletteCeiling);
+            if (Random(randomState) >= survival)
+            {
+                break;
+            }
+            throughput /= survival;
+        }
+        origin = OffsetOrigin(surface, direction);
+        maximum = Trace.x;
     }
-    return float4(result,coverage);
+    return float4(radiance, coverage);
 }
-struct PathOutput { float4 Mean:SV_TARGET0; float Depth:SV_TARGET1; };
-PathOutput PSMain(VertexOut input)
+
+// Reservoir reuse in canonical random-number space. Identity replay has unit
+// Jacobian and retraces visibility, including delta chains, at every receiver.
+// A positive target floor preserves proposal support when geometry or lights change.
+float4 ReservoirLoad(int2 pixel)
 {
-    int2 pixel=int2(input.Position.xy); PathOutput output;
-    output.Mean=Samples.x ? CommittedMean.Load(int3(pixel,0)) : 0;
-    [loop] for (uint path=0;path<Samples.y;++path)
+    return ReservoirInput.Load(int3(pixel, 0));
+}
+float3 ReservoirEvaluate(int2 pixel, uint seed)
+{
+    uint state = Permute(seed);
+    float2 jitter = Random2(state);
+    uint component = ReservoirControl.x == 3u ? 0u : ReservoirControl.x;
+    return PathSample(float2(pixel) + jitter, component, state).rgb;
+}
+float ReservoirTarget(float3 value)
+{
+    return max(dot(max(value, float3(0, 0, 0)), float3(0.2126, 0.7152, 0.0722)), ReservoirSampling.w);
+}
+void ReservoirSelect(inout float4 reservoir, uint seed, float target, float weight, float count, inout uint state)
+{
+    reservoir.y += weight;
+    reservoir.z += count;
+    if (weight > 0.0 && Random(state) * reservoir.y < weight)
     {
-        uint sequence=Samples.x+path,state=Hash(uint(pixel.x)^Hash(uint(pixel.y)^Hash(sequence^Samples.w)));
-        float2 jitter=Next2(state); float4 value=Integrate(float2(pixel)+jitter,state);
-        output.Mean+=(value-output.Mean)/float(sequence+1);
+        reservoir.x = float(seed);
+        reservoir.w = target;
     }
-    float3 origin,direction; float maximum; Intersection center; output.Depth=BackgroundDepth;
-    if (CameraRay(float2(pixel)+Center,origin,direction,maximum) && Traverse(origin,direction,maximum,false,center))
+}
+void ReservoirMerge(int2 pixel, inout float4 reservoir, float4 source, inout uint state)
+{
+    if (source.y <= 0.0 || source.z <= 0.0)
     {
-        float4 projected=mul(ClipFromWorld,float4(origin+direction*center.Distance,1));
-        if (abs(projected.w)>WThreshold) output.Depth=saturate(projected.z/projected.w);
+        return;
+    }
+    uint seed = uint(source.x);
+    float count = min(source.z, ReservoirSampling.x);
+    float target = ReservoirTarget(ReservoirEvaluate(pixel, seed));
+    ReservoirSelect(reservoir, seed, target, target * source.y * count, count, state);
+}
+float4 ReservoirNormalize(float4 reservoir)
+{
+    reservoir.y = reservoir.y / max(reservoir.z * reservoir.w, 1e-20);
+    return reservoir;
+}
+float4 ReservoirInitial(int2 pixel)
+{
+    uint state =
+        Permute(uint(pixel.x) ^ Permute(uint(pixel.y) ^ Permute(uint(ReservoirSampling.z) ^ Sampling.w ^ 0x4f1bbcdcu)));
+    float4 reservoir = float4(0, 0, 0, 0);
+    for (uint i = 0u; i < ReservoirControl.y; ++i)
+    {
+        uint seed = uint(Random(state) * 16777216.0);
+        float target = ReservoirTarget(ReservoirEvaluate(pixel, seed));
+        ReservoirSelect(reservoir, seed, target, target, 1.0, state);
+    }
+    if (ReservoirControl.w != 0u)
+    {
+        float3 origin, direction;
+        float maximum;
+        Hit hit;
+        int2 previous = pixel;
+        if (PrimaryRay(float2(pixel) + 0.5, origin, direction, maximum))
+        {
+            float distance = maximum;
+            if (TraceScene(origin, direction, maximum, false, hit))
+            {
+                distance = hit.Distance;
+            }
+            float4 clip = mul(ReservoirPreviousViewProjection, float4(origin + direction * distance, 1));
+            if (clip.w > 1e-7)
+            {
+                float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
+                previous = int2(floor(uv * Viewport.xy));
+            }
+            else
+            {
+                previous = int2(-1, -1);
+            }
+        }
+        if (all(previous >= 0) && all(previous < int2(Viewport.xy)))
+        {
+            ReservoirMerge(pixel, reservoir, ReservoirLoad(previous), state);
+        }
+    }
+    return ReservoirNormalize(reservoir);
+}
+float4 ReservoirSpatial(int2 pixel)
+{
+    uint state = Permute(uint(pixel.x) ^ Permute(uint(pixel.y) ^ Permute(uint(ReservoirSampling.z) ^ 0xb5297a4du)));
+    float4 source = ReservoirLoad(pixel),
+           reservoir = float4(source.x, source.y * source.z * source.w, source.z, source.w);
+    for (uint i = 0u; i < ReservoirControl.z; ++i)
+    {
+        float2 xi = Random2(state);
+        float radius = sqrt(xi.x) * ReservoirSampling.y, phi = xi.y * 6.28318530718;
+        int2 q = pixel + int2(round(float2(cos(phi), sin(phi)) * radius));
+        if (all(q >= 0) && all(q < int2(Viewport.xy)))
+        {
+            ReservoirMerge(pixel, reservoir, ReservoirLoad(q), state);
+        }
+    }
+    return ReservoirNormalize(reservoir);
+}
+float4 ReservoirOutput(float2 samplePoint, inout uint state)
+{
+    float4 result = float4(0, 0, 0, Background.a);
+    [branch] if (ReservoirControl.x == 0u) result = PathSample(samplePoint, 0u, state);
+    else
+    {
+        int2 pixel = int2(samplePoint);
+        float4 reservoir = ReservoirLoad(pixel);
+        float3 value = ReservoirEvaluate(pixel, uint(reservoir.x)) * reservoir.y;
+        [branch] if (ReservoirControl.x != 3u)
+        {
+            uint complement = ReservoirControl.x == 1u ? 2u : 1u;
+            float4 remainder = PathSample(samplePoint, complement, state);
+            result = float4(remainder.rgb + value, remainder.a);
+        }
+        else
+        {
+            float3 origin = float3(0, 0, 0), direction = float3(0, 0, 0);
+            float maximum = 0;
+            Hit hit = (Hit)0;
+            bool covered = PrimaryRay(samplePoint, origin, direction, maximum) &&
+                           TraceScene(origin, direction, maximum, false, hit);
+            result = float4(value, covered ? 1.0 : Background.a);
+        }
+    }
+    return result;
+}
+
+struct TraceOutput
+{
+    float4 Mean : SV_TARGET0;
+    float4 Depth : SV_TARGET1;
+};
+TraceOutput PSMain(ScreenVertex input)
+{
+    int2 pixel = int2(input.Position.xy);
+    TraceOutput output;
+    output.Mean = Sampling.x ? PreviousMean.Load(int3(pixel, 0)) : 0;
+    [loop] for (uint sampleIndex = 0; sampleIndex < Sampling.y; ++sampleIndex)
+    {
+        uint sequence = Sampling.x + sampleIndex;
+        uint randomState = Permute(uint(pixel.x) ^ Permute(uint(pixel.y) ^ Permute(sequence ^ Sampling.w)));
+        float2 offset = Random2(randomState);
+        float4 value = ReservoirOutput(float2(pixel) + offset, randomState);
+        output.Mean += (value - output.Mean) / float(sequence + 1);
+    }
+    float3 origin, direction;
+    float maximum;
+    Hit center;
+    output.Depth = float4(0, 0, 0, EmptyDepth);
+    if (PrimaryRay(float2(pixel) + PixelCenter, origin, direction, maximum) &&
+        TraceScene(origin, direction, maximum, false, center))
+    {
+        output.Depth.xyz = ReadHit(center, origin, direction).Normal;
+        float4 clip = mul(ViewProjection, float4(origin + direction * center.Distance, 1));
+        if (abs(clip.w) > MinimumW)
+        {
+            output.Depth.w = saturate(clip.z / clip.w);
+        }
     }
     return output;
 }
-struct ResolveOutput { float4 Color:SV_TARGET; float Depth:SV_DEPTH; };
-ResolveOutput PSCompose(VertexOut input)
+struct CompositeOutput
 {
-    int2 pixel=int2(input.Position.xy); ResolveOutput output;
-    float4 value=CommittedMean.Load(int3(pixel,0));
-    output.Color=float4(clamp(value.rgb,0,HalfLimit-HalfUlp),saturate(value.a));
-    output.Depth=RayDepth.Load(int3(pixel,0)); return output;
+    float4 Color : SV_TARGET;
+    float Depth : SV_DEPTH;
+};
+CompositeOutput PSCompose(ScreenVertex input)
+{
+    int2 pixel = int2(input.Position.xy);
+    CompositeOutput output;
+    float4 mean = PreviousMean.Load(int3(pixel, 0));
+    output.Color = float4(clamp(mean.rgb, 0, HalfMaximum - HalfSpacing), saturate(mean.a));
+    output.Depth = CenterDepth.Load(int3(pixel, 0)).a;
+    return output;
+}
+
+float4 PSReservoirInitial(ScreenVertex input) : SV_TARGET
+{
+    return ReservoirInitial(int2(input.Position.xy));
+}
+float4 PSReservoirSpatial(ScreenVertex input) : SV_TARGET
+{
+    return ReservoirSpatial(int2(input.Position.xy));
 }

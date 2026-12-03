@@ -24,14 +24,38 @@ const uint IrradiancePass = 0u;
 const int MetadataBorder = 1;
 float RealSH(int index, vec3 n)
 {
-    if (index == 0) return sqrt(1.0 / (4.0 * Pi));
-    if (index == 1) return sqrt(3.0 / (4.0 * Pi)) * n.y;
-    if (index == 2) return sqrt(3.0 / (4.0 * Pi)) * n.z;
-    if (index == 3) return sqrt(3.0 / (4.0 * Pi)) * n.x;
-    if (index == 4) return sqrt(15.0 / (4.0 * Pi)) * n.x * n.y;
-    if (index == 5) return sqrt(15.0 / (4.0 * Pi)) * n.y * n.z;
-    if (index == 6) return sqrt(5.0 / (16.0 * Pi)) * (3.0 * n.z * n.z - 1.0);
-    if (index == 7) return sqrt(15.0 / (4.0 * Pi)) * n.x * n.z;
+    if (index == 0)
+    {
+        return sqrt(1.0 / (4.0 * Pi));
+    }
+    if (index == 1)
+    {
+        return sqrt(3.0 / (4.0 * Pi)) * n.y;
+    }
+    if (index == 2)
+    {
+        return sqrt(3.0 / (4.0 * Pi)) * n.z;
+    }
+    if (index == 3)
+    {
+        return sqrt(3.0 / (4.0 * Pi)) * n.x;
+    }
+    if (index == 4)
+    {
+        return sqrt(15.0 / (4.0 * Pi)) * n.x * n.y;
+    }
+    if (index == 5)
+    {
+        return sqrt(15.0 / (4.0 * Pi)) * n.y * n.z;
+    }
+    if (index == 6)
+    {
+        return sqrt(5.0 / (16.0 * Pi)) * (3.0 * n.z * n.z - 1.0);
+    }
+    if (index == 7)
+    {
+        return sqrt(15.0 / (4.0 * Pi)) * n.x * n.z;
+    }
     return sqrt(15.0 / (16.0 * Pi)) * (n.x * n.x - n.y * n.y);
 }
 vec3 DecodeOct(vec2 uv)
@@ -63,16 +87,22 @@ void main()
     }
     int size = int(Options.z);
     int probe = pixel.x / size + (pixel.y / size) * int(Visibility.w);
-    if (probe >= int(Options.w)) { OutColor = vec4(1.0, 1.0, 0.0, 0.0); return; }
+    if (probe >= int(Options.w))
+    {
+        OutColor = vec4(1.0, 1.0, 0.0, 0.0);
+        return;
+    }
     vec3 direction = DecodeOct((vec2(pixel % size) + PixelCenter) / float(size));
-    vec2 moments = vec2(0.0); float total = 0.0;
+    vec2 moments = vec2(0.0);
+    float total = 0.0;
     for (uint ray = 0u; ray < Dimensions.w; ++ray)
     {
         int column = int(ray) + MetadataBorder;
         vec3 omega = texelFetch(RaySamples, ivec2(column, 0), 0).xyz;
         float d = clamp(texelFetch(RaySamples, ivec2(column, probe + MetadataBorder), 0).w / Visibility.z, 0.0, 1.0);
         float weight = pow(clamp(dot(omega, direction), 0.0, 1.0), Visibility.y);
-        moments += vec2(d, d*d) * weight; total += weight;
+        moments += vec2(d, d * d) * weight;
+        total += weight;
     }
     OutColor = vec4(total > MinimumWeight ? moments / total : vec2(1.0), 0.0, 1.0);
 }

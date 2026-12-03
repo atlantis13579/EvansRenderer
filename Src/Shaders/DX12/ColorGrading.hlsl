@@ -12,7 +12,11 @@ Texture2D<float4> SourceColor : register(t0);
 SamplerState ClampSampler : register(s0);
 static const float3 LuminanceWeights = float3(0.2126f, 0.7152f, 0.0722f);
 static const float ContrastPivot = 0.18f;
-struct FullscreenOutput { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct FullscreenOutput
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 FullscreenOutput VSMain(uint id : SV_VertexID)
 {
     FullscreenOutput result;

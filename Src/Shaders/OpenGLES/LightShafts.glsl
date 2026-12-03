@@ -10,15 +10,21 @@ void main()
 {
     const float ScreenTriangleExtent = 3.0;
     vec2 corner = vec2(-1.0);
-    if (gl_VertexID == 1) corner.x = ScreenTriangleExtent;
-    if (gl_VertexID == 2) corner.y = ScreenTriangleExtent;
+    if (gl_VertexID == 1)
+    {
+        corner.x = ScreenTriangleExtent;
+    }
+    if (gl_VertexID == 2)
+    {
+        corner.y = ScreenTriangleExtent;
+    }
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
-uniform vec4 ShaftProjection; // canonical UV, depth, radius in image heights
-uniform vec4 ShaftColorScale; // source RGB radiance, scattering intensity
+uniform vec4 ShaftProjection;      // canonical UV, depth, radius in image heights
+uniform vec4 ShaftColorScale;      // source RGB radiance, scattering intensity
 uniform vec4 ShaftFalloffViewport; // optical decay, depth bias, width, height
-uniform uvec4 ShaftConfiguration; // samples, mask/composite pass, visible source
+uniform uvec4 ShaftConfiguration;  // samples, mask/composite pass, visible source
 uniform highp sampler2D ShaftOpaqueColor;
 uniform highp sampler2D ShaftOpaqueDepth;
 uniform highp sampler2D ShaftOcclusion;
@@ -29,7 +35,10 @@ const float MaximumHalfRadiance = 65504.0;
 
 float OcclusionTexel(ivec2 position)
 {
-    if (any(lessThan(position, ivec2(0))) || any(greaterThanEqual(position, ivec2(ShaftFalloffViewport.zw)))) return 0.0;
+    if (any(lessThan(position, ivec2(0))) || any(greaterThanEqual(position, ivec2(ShaftFalloffViewport.zw))))
+    {
+        return 0.0;
+    }
     return texelFetch(ShaftOcclusion, position, 0).r;
 }
 float OcclusionBilinear(vec2 location)
@@ -40,7 +49,8 @@ float OcclusionBilinear(vec2 location)
     ivec2 first = ivec2(floor(pixel));
     vec2 weight = fract(pixel);
     float lower = OcclusionTexel(first) * (1.0 - weight.x) + OcclusionTexel(first + ivec2(1, 0)) * weight.x;
-    float upper = OcclusionTexel(first + ivec2(0, 1)) * (1.0 - weight.x) + OcclusionTexel(first + ivec2(1, 1)) * weight.x;
+    float upper =
+        OcclusionTexel(first + ivec2(0, 1)) * (1.0 - weight.x) + OcclusionTexel(first + ivec2(1, 1)) * weight.x;
     return lower * (1.0 - weight.y) + upper * weight.y;
 }
 void main()
@@ -64,7 +74,11 @@ void main()
         return;
     }
     vec4 surface = texelFetch(ShaftOpaqueColor, pixel, 0);
-    if (ShaftConfiguration.z == 0u) { ShaftResult = surface; return; }
+    if (ShaftConfiguration.z == 0u)
+    {
+        ShaftResult = surface;
+        return;
+    }
     float radianceIntegral = 0.0;
     for (uint sampleIndex = 0u; sampleIndex < ShaftConfiguration.x; ++sampleIndex)
     {

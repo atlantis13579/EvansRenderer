@@ -9,8 +9,9 @@ precision highp int;
 void main()
 {
     const float FullscreenExtent = 3.0;
-    vec2 corner = gl_VertexID == 0 ? vec2(-1.0) :
-        gl_VertexID == 1 ? vec2(FullscreenExtent, -1.0) : vec2(-1.0, FullscreenExtent);
+    vec2 corner = gl_VertexID == 0   ? vec2(-1.0)
+                  : gl_VertexID == 1 ? vec2(FullscreenExtent, -1.0)
+                                     : vec2(-1.0, FullscreenExtent);
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
@@ -49,7 +50,11 @@ bool WorldPosition(ivec2 pixel, float depth, out vec3 position)
     vec2 uv = (vec2(pixel) + 0.5) * ViewportRadiusBias.xy;
     // ES stores [0,1] window depth after its geometry-stage clip conversion.
     vec4 world = InverseViewProjection * vec4(uv * 2.0 - 1.0, depth, 1.0);
-    if (abs(world.w) < HomogeneousEpsilon) { position = vec3(0.0); return false; }
+    if (abs(world.w) < HomogeneousEpsilon)
+    {
+        position = vec3(0.0);
+        return false;
+    }
     position = world.xyz / world.w;
     return true;
 }
@@ -61,7 +66,10 @@ bool Surface(ivec2 pixel, out vec3 position, out vec3 normal)
     float magnitudeSquared = dot(materialNormal.xyz, materialNormal.xyz);
     position = vec3(0.0);
     normal = vec3(0.0, 1.0, 0.0);
-    if (depth >= 1.0 || materialNormal.w < 0.0 || magnitudeSquared <= NormalizeEpsilon) return false;
+    if (depth >= 1.0 || materialNormal.w < 0.0 || magnitudeSquared <= NormalizeEpsilon)
+    {
+        return false;
+    }
     normal = materialNormal.xyz * inversesqrt(magnitudeSquared);
     return WorldPosition(pixel, depth, position);
 }
@@ -82,24 +90,40 @@ float HemisphereVisibility(ivec2 pixel, vec3 position, vec3 normal)
         float xi = (float(index) + 0.5) / float(HemisphereSamples);
         float azimuth = rotation + float(index) * GoldenAngle;
         float diskRadius = sqrt(xi);
-        vec3 direction = tangent * (cos(azimuth) * diskRadius) +
-            bitangent * (sin(azimuth) * diskRadius) + normal * sqrt(1.0 - xi);
+        vec3 direction =
+            tangent * (cos(azimuth) * diskRadius) + bitangent * (sin(azimuth) * diskRadius) + normal * sqrt(1.0 - xi);
         float distanceFraction = mix(MinimumKernelRadiusFraction, 1.0, xi * xi);
         vec3 samplePosition = position + direction * (radius * distanceFraction);
         vec4 projected = ViewProjection * vec4(samplePosition, 1.0);
-        if (projected.w <= HomogeneousEpsilon) continue;
+        if (projected.w <= HomogeneousEpsilon)
+        {
+            continue;
+        }
         vec3 ndc = projected.xyz / projected.w;
         vec2 sampleUV = ndc.xy * 0.5 + 0.5;
-        if (any(lessThan(sampleUV, vec2(0.0))) || any(greaterThanEqual(sampleUV, vec2(1.0))) ||
-            ndc.z < 0.0 || ndc.z > 1.0) continue;
+        if (any(lessThan(sampleUV, vec2(0.0))) || any(greaterThanEqual(sampleUV, vec2(1.0))) || ndc.z < 0.0 ||
+            ndc.z > 1.0)
+        {
+            continue;
+        }
         ivec2 samplePixel = ivec2(floor(sampleUV * vec2(extent)));
         float sampleDepth = texelFetch(SceneDepth, samplePixel, 0).r;
-        if (sampleDepth >= 1.0) continue;
+        if (sampleDepth >= 1.0)
+        {
+            continue;
+        }
         vec3 scenePosition;
-        if (!WorldPosition(samplePixel, sampleDepth, scenePosition)) continue;
+        if (!WorldPosition(samplePixel, sampleDepth, scenePosition))
+        {
+            continue;
+        }
         float separation = dot(samplePosition - scenePosition, ForwardIntensity.xyz);
-        float rangeWeight = 1.0 - smoothstep(radius * RangeFadeStartFraction, radius, distance(scenePosition, position));
-        if (separation > ViewportRadiusBias.w) obstruction += rangeWeight;
+        float rangeWeight =
+            1.0 - smoothstep(radius * RangeFadeStartFraction, radius, distance(scenePosition, position));
+        if (separation > ViewportRadiusBias.w)
+        {
+            obstruction += rangeWeight;
+        }
     }
     // Rejected samples stay unoccluded instead of shrinking the denominator.
     return clamp(1.0 - ForwardIntensity.w * obstruction / float(HemisphereSamples), 0.0, 1.0);
@@ -116,7 +140,10 @@ float BilateralVisibility(ivec2 pixel, vec3 position, vec3 normal)
     {
         ivec2 neighbor = clamp(pixel + direction * offset, ivec2(0), extent - 1);
         vec3 neighborPosition, neighborNormal;
-        if (!Surface(neighbor, neighborPosition, neighborNormal)) continue;
+        if (!Surface(neighbor, neighborPosition, neighborNormal))
+        {
+            continue;
+        }
         float depthDelta = dot(neighborPosition - position, ForwardIntensity.xyz);
         float spatial = exp(-float(offset * offset) / (2.0 * SpatialSigma * SpatialSigma));
         float depthWeight = exp(-depthDelta * depthDelta / (2.0 * depthSigma * depthSigma));
@@ -151,7 +178,11 @@ void main()
     }
     else
     {
-        if (!valid) { OutColor = vec4(0.0); return; }
+        if (!valid)
+        {
+            OutColor = vec4(0.0);
+            return;
+        }
         float visibility = clamp(texelFetch(PreviousAO, pixel, 0).r, 0.0, 1.0);
         vec3 ambient = max(texelFetch(AmbientMetallic, pixel, 0).rgb, vec3(0.0));
         OutColor = vec4(ambient * (1.0 - visibility), 0.0);

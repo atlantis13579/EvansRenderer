@@ -11,13 +11,14 @@ precision highp int;
 void main()
 {
     const float FullscreenExtent = 3.0;
-    vec2 corner = gl_VertexID == 0 ? vec2(-1.0) :
-        gl_VertexID == 1 ? vec2(FullscreenExtent, -1.0) : vec2(-1.0, FullscreenExtent);
+    vec2 corner = gl_VertexID == 0   ? vec2(-1.0)
+                  : gl_VertexID == 1 ? vec2(FullscreenExtent, -1.0)
+                                     : vec2(-1.0, FullscreenExtent);
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
 uniform vec4 ViewportRadius; // Inverse dimensions, maximum circle radius in pixels.
-uniform vec4 CoCScaleBias; // Hardware-depth slope, intercept, infinity radius, perspective flag.
+uniform vec4 CoCScaleBias;   // Hardware-depth slope, intercept, infinity radius, perspective flag.
 uniform uvec4 Options;
 uniform sampler2D SourceColor;
 uniform sampler2D OpaqueDepth;
@@ -72,11 +73,15 @@ void main()
     float nearWeight = 0.0;
     float farWeight = 0.0;
     for (int y = -searchExtent; y <= searchExtent; ++y)
+    {
         for (int x = -searchExtent; x <= searchExtent; ++x)
         {
             ivec2 offset = ivec2(x, y);
             float distance = length(vec2(offset));
-            if (distance > maximumFootprint) continue;
+            if (distance > maximumFootprint)
+            {
+                continue;
+            }
             // Clamp the fetched texel, not the disk distance: extend edge color.
             ivec2 neighbor = clamp(pixel + offset, ivec2(0), extent - 1);
             float circle = SignedCircle(neighbor);
@@ -98,11 +103,16 @@ void main()
                 farWeight += weight;
             }
         }
+    }
     vec3 result = center.rgb;
     if (farWeight > MinimumGatherWeight)
+    {
         result = mix(result, farRadiance / farWeight, BlurAmount(abs(centerCircle)));
+    }
     if (nearWeight > MinimumGatherWeight)
+    {
         result = mix(result, nearRadiance / nearWeight, clamp(nearWeight, 0.0, 1.0));
+    }
     OutColor = vec4(min(result, vec3(MaximumHalfFloatRadiance)), center.a);
 }
 #endif

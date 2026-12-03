@@ -8,8 +8,9 @@ precision highp int;
 void main()
 {
     const float OversizedCorner = 3.0;
-    vec2 position = gl_VertexID == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexID == 1 ? vec2(OversizedCorner, -1.0) : vec2(-1.0, OversizedCorner);
+    vec2 position = gl_VertexID == 0   ? vec2(-1.0, -1.0)
+                    : gl_VertexID == 1 ? vec2(OversizedCorner, -1.0)
+                                       : vec2(-1.0, OversizedCorner);
     gl_Position = vec4(position, 0.0, 1.0);
 }
 #else
@@ -33,12 +34,12 @@ const float SrgbExponent = 2.4;
 vec3 Encode(vec3 linear)
 {
     return mix(SrgbPowerScale * pow(max(linear, vec3(0.0)), vec3(1.0 / SrgbExponent)) - SrgbPowerOffset,
-        linear * SrgbLinearScale, lessThanEqual(linear, vec3(SrgbLinearThreshold)));
+               linear * SrgbLinearScale, lessThanEqual(linear, vec3(SrgbLinearThreshold)));
 }
 vec3 Decode(vec3 display)
 {
-    return mix(pow((display + SrgbPowerOffset) / SrgbPowerScale, vec3(SrgbExponent)),
-        display / SrgbLinearScale, lessThanEqual(display, vec3(SrgbEncodedThreshold)));
+    return mix(pow((display + SrgbPowerOffset) / SrgbPowerScale, vec3(SrgbExponent)), display / SrgbLinearScale,
+               lessThanEqual(display, vec3(SrgbEncodedThreshold)));
 }
 vec3 SampleDisplay(vec2 uv)
 {
@@ -63,13 +64,18 @@ void main()
         return;
     }
     // GLES framebuffer Y increases upward; signs track that coordinate system.
-    vec2 direction = vec2(-(northwest + northeast - southwest - southeast),
-        northwest + southwest - northeast - southeast);
+    vec2 direction =
+        vec2(-(northwest + northeast - southwest - southeast), northwest + southwest - northeast - southeast);
     direction.y = -direction.y;
-    float reduction = max((northwest + northeast + southwest + southeast) * FourSampleWeight * ReductionMultiplier, ReductionMinimum);
-    direction = clamp(direction / (min(abs(direction.x), abs(direction.y)) + reduction), -MaximumSpan, MaximumSpan) * pixelSize;
-    vec3 inner = (SampleDisplay(uv + direction * (OneThird - 0.5)) + SampleDisplay(uv + direction * (2.0 * OneThird - 0.5))) * 0.5;
-    vec3 outer = inner * 0.5 + (SampleDisplay(uv - direction * 0.5) + SampleDisplay(uv + direction * 0.5)) * FourSampleWeight;
+    float reduction =
+        max((northwest + northeast + southwest + southeast) * FourSampleWeight * ReductionMultiplier, ReductionMinimum);
+    direction =
+        clamp(direction / (min(abs(direction.x), abs(direction.y)) + reduction), -MaximumSpan, MaximumSpan) * pixelSize;
+    vec3 inner =
+        (SampleDisplay(uv + direction * (OneThird - 0.5)) + SampleDisplay(uv + direction * (2.0 * OneThird - 0.5))) *
+        0.5;
+    vec3 outer =
+        inner * 0.5 + (SampleDisplay(uv - direction * 0.5) + SampleDisplay(uv + direction * 0.5)) * FourSampleWeight;
     float outerLuma = dot(outer, LuminanceWeights);
     vec3 filtered = outerLuma < minimumLuma || outerLuma > maximumLuma ? inner : outer;
     OutColor = vec4(Decode(filtered), center.a);

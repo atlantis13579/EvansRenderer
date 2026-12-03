@@ -37,7 +37,10 @@ static const float ClearDepth = 1.0f;
 static const float2 RotationPixelDirection = float2(0.06711056f, 0.00583715f);
 static const float RotationScale = 52.9829189f;
 
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint vertexId : SV_VertexID)
 {
     float2 coordinate = float2((vertexId << 1u) & 2u, vertexId & 2u);
@@ -51,7 +54,10 @@ bool ReconstructPosition(int2 pixel, float depth, out float3 position)
     float2 uv = (float2(pixel) + TexelCenterOffset) * ViewportRadiusBias.xy;
     float4 homogeneous = mul(InverseViewProjection, float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, depth, 1.0f));
     position = 0.0f;
-    if (abs(homogeneous.w) < HomogeneousEpsilon) return false;
+    if (abs(homogeneous.w) < HomogeneousEpsilon)
+    {
+        return false;
+    }
     position = homogeneous.xyz / homogeneous.w;
     return true;
 }
@@ -62,7 +68,10 @@ bool ReadSurface(int2 pixel, out float3 position, out float3 normal)
     float4 materialNormal = NormalRoughness.Load(int3(pixel, 0));
     float squaredLength = dot(materialNormal.xyz, materialNormal.xyz);
     position = normal = 0.0f;
-    if (depth >= ClearDepth || materialNormal.w < 0.0f || squaredLength <= NormalLengthEpsilon) return false;
+    if (depth >= ClearDepth || materialNormal.w < 0.0f || squaredLength <= NormalLengthEpsilon)
+    {
+        return false;
+    }
     normal = materialNormal.xyz * rsqrt(squaredLength);
     return ReconstructPosition(pixel, depth, position);
 }
@@ -80,20 +89,33 @@ float HemisphereVisibility(int2 pixel, int2 extent, float3 center, float3 normal
         float xi = (float(index) + TexelCenterOffset) / HemisphereSampleCount;
         float angle = rotation + GoldenAngle * index;
         float diskRadius = sqrt(xi);
-        float3 direction = tangent * (cos(angle) * diskRadius) + bitangent * (sin(angle) * diskRadius)
-            + normal * sqrt(1.0f - xi);
+        float3 direction =
+            tangent * (cos(angle) * diskRadius) + bitangent * (sin(angle) * diskRadius) + normal * sqrt(1.0f - xi);
         float3 samplePosition = center + direction * radius * lerp(MinimumKernelRadiusFraction, 1.0f, xi * xi);
         float4 clip = mul(ViewProjection, float4(samplePosition, 1.0f));
-        if (clip.w <= HomogeneousEpsilon) continue;
+        if (clip.w <= HomogeneousEpsilon)
+        {
+            continue;
+        }
         float3 projected = clip.xyz / clip.w;
         float2 uv = float2(projected.x * 0.5f + 0.5f, 0.5f - projected.y * 0.5f);
-        if (any(uv < 0.0f) || any(uv >= 1.0f) || projected.z < 0.0f || projected.z > ClearDepth) continue;
+        if (any(uv < 0.0f) || any(uv >= 1.0f) || projected.z < 0.0f || projected.z > ClearDepth)
+        {
+            continue;
+        }
         int2 samplePixel = int2(floor(uv * float2(extent)));
         float sceneDepth = OpaqueDepth.Load(int3(samplePixel, 0));
         float3 scenePosition;
-        if (sceneDepth >= ClearDepth || !ReconstructPosition(samplePixel, sceneDepth, scenePosition)) continue;
+        if (sceneDepth >= ClearDepth || !ReconstructPosition(samplePixel, sceneDepth, scenePosition))
+        {
+            continue;
+        }
         float distanceToCenter = length(scenePosition - center);
-        if (distanceToCenter >= radius || dot(samplePosition - scenePosition, ForwardIntensity.xyz) <= ViewportRadiusBias.w) continue;
+        if (distanceToCenter >= radius ||
+            dot(samplePosition - scenePosition, ForwardIntensity.xyz) <= ViewportRadiusBias.w)
+        {
+            continue;
+        }
         occlusion += 1.0f - smoothstep(radius * RangeFadeStartFraction, radius, distanceToCenter);
     }
     // Missing and offscreen samples remain unoccluded in the fixed denominator.
@@ -110,7 +132,10 @@ float BilateralVisibility(int2 pixel, int2 extent, float3 center, float3 normal)
     {
         int2 neighbor = clamp(pixel + axis * offset, int2(0, 0), extent - 1);
         float3 position, neighborNormal;
-        if (!ReadSurface(neighbor, position, neighborNormal)) continue;
+        if (!ReadSurface(neighbor, position, neighborNormal))
+        {
+            continue;
+        }
         float depthDelta = dot(position - center, ForwardIntensity.xyz);
         float spatialWeight = exp(-float(offset * offset) / (2.0f * SpatialSigma * SpatialSigma));
         float depthWeight = exp(-depthDelta * depthDelta / (2.0f * depthSigma * depthSigma));
@@ -126,8 +151,11 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
     // Zero strength is an exact identity, including on curved surfaces where
     // bilateral normalization can otherwise round unit visibility below one.
     if (ForwardIntensity.w <= 0.0f)
-        return float4(Options.x == HemispherePass || Options.x == HorizontalPass || Options.x == VerticalPass
-            ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+    {
+        return float4(Options.x == HemispherePass || Options.x == HorizontalPass || Options.x == VerticalPass ? 1.0f
+                                                                                                              : 0.0f,
+                      0.0f, 0.0f, 0.0f);
+    }
     int2 pixel = int2(input.Position.xy);
     uint width, height;
     OpaqueDepth.GetDimensions(width, height);
@@ -135,10 +163,17 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
     float3 center, normal;
     bool valid = ReadSurface(pixel, center, normal);
     if (Options.x == HemispherePass)
+    {
         return float4(valid ? HemisphereVisibility(pixel, extent, center, normal) : 1.0f, 0.0f, 0.0f, 0.0f);
+    }
     if (Options.x == HorizontalPass || Options.x == VerticalPass)
+    {
         return float4(valid ? BilateralVisibility(pixel, extent, center, normal) : 1.0f, 0.0f, 0.0f, 0.0f);
-    if (!valid) return 0.0f;
+    }
+    if (!valid)
+    {
+        return 0.0f;
+    }
     float visibility = saturate(PreviousVisibility.Load(int3(pixel, 0)).r);
     return float4(AmbientMetallic.Load(int3(pixel, 0)).rgb * (1.0f - visibility), 0.0f);
 }

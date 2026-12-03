@@ -36,18 +36,17 @@ namespace Evans::Renderer
     // are fixed. Unreducible input succeeds with just its original level.
     // Additional fixed vertices preserve seams shared with geometry outside this
     // local region. Invalid input leaves output unchanged. No GPU resource is created.
-    [[nodiscard]] bool BuildMeshLods(const std::vector<Vertex>& vertices,
-        const std::vector<std::uint32_t>& indices, const LodBuildSettings& settings,
-        MeshLodChain& output, std::string& error,
-        const std::vector<std::uint32_t>& lockedVertices = {});
+    [[nodiscard]] bool BuildMeshLods(const std::vector<Vertex>& vertices, const std::vector<std::uint32_t>& indices,
+                                     const LodBuildSettings& settings, MeshLodChain& output, std::string& error,
+                                     const std::vector<std::uint32_t>& lockedVertices = {});
 
     // A preprocessing weld may already approximate a fan of corner normals.
     // These normalized-vector chord radii consume the same angular budget as
     // later contractions; they cannot silently reset the attribute error to zero.
-    [[nodiscard]] bool BuildMeshLods(const std::vector<Vertex>& vertices,
-        const std::vector<std::uint32_t>& indices,const LodBuildSettings& settings,
-        MeshLodChain& output,std::string& error,const std::vector<std::uint32_t>& lockedVertices,
-        const std::vector<double>& initialNormalRadii);
+    [[nodiscard]] bool BuildMeshLods(const std::vector<Vertex>& vertices, const std::vector<std::uint32_t>& indices,
+                                     const LodBuildSettings& settings, MeshLodChain& output, std::string& error,
+                                     const std::vector<std::uint32_t>& lockedVertices,
+                                     const std::vector<double>& initialNormalRadii);
 
     struct LodView
     {
@@ -66,6 +65,6 @@ namespace Evans::Renderer
 
     // Coarsening uses a stricter threshold; refinement never exceeds the requested
     // pixel budget. Invalid chains/settings/views select the unchanged level.
-    [[nodiscard]] std::uint32_t SelectMeshLod(const MeshLodChain& chain, const LodView& view,
-        double maximumErrorPixels, double hysteresisFraction, std::uint32_t previousLevel = 0);
-}
+    [[nodiscard]] std::uint32_t SelectMeshLod(const MeshLodChain& chain, const LodView& view, double maximumErrorPixels,
+                                              double hysteresisFraction, std::uint32_t previousLevel = 0);
+} // namespace Evans::Renderer

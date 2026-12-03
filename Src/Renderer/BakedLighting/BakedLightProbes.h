@@ -38,9 +38,17 @@ namespace Evans::Renderer
         std::vector<Float4> Texels;
 
         [[nodiscard]] std::uint32_t ProbeCount() const noexcept
-        { return Settings.Counts[0] * Settings.Counts[1] * Settings.Counts[2]; }
-        [[nodiscard]] std::uint32_t Width() const noexcept { return Settings.RayCount + ProbeMetadataBorder; }
-        [[nodiscard]] std::uint32_t Height() const noexcept { return ProbeCount() + ProbeMetadataBorder; }
+        {
+            return Settings.Counts[0] * Settings.Counts[1] * Settings.Counts[2];
+        }
+        [[nodiscard]] std::uint32_t Width() const noexcept
+        {
+            return Settings.RayCount + ProbeMetadataBorder;
+        }
+        [[nodiscard]] std::uint32_t Height() const noexcept
+        {
+            return ProbeCount() + ProbeMetadataBorder;
+        }
     };
 
     // One diffuse bounce from existing opaque/cutout geometry and scene lights.
@@ -48,5 +56,6 @@ namespace Evans::Renderer
     // temporal history, previous GI, post-processing or authored bake assets.
     // Failure preserves the caller's previous complete output.
     [[nodiscard]] bool BakeLightProbeSamples(const SceneRayQuery& scene, const LightingState& lighting,
-        const BakedProbeSettings& settings, BakedProbeSamples& output, std::string& error);
-}
+                                             const BakedProbeSettings& settings, BakedProbeSamples& output,
+                                             std::string& error);
+} // namespace Evans::Renderer

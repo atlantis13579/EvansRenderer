@@ -22,7 +22,8 @@ layout(set = 0, binding = 0, std140, row_major) uniform HorizonConstants
     vec4 ViewportRadiusBias;
     vec4 ForwardIntensity;
     uvec4 Options;
-} Horizon;
+}
+Horizon;
 layout(set = 0, binding = 1) uniform texture2D OpaqueDepth;
 layout(set = 0, binding = 2) uniform texture2D NormalRoughness;
 layout(set = 0, binding = 3) uniform texture2D AmbientMetallic;
@@ -61,7 +62,7 @@ vec4 NormalAt(ivec2 pixel)
 bool IsLitSurface(float depth, vec4 materialNormal)
 {
     return depth < ClearDepth && materialNormal.w >= 0.0 &&
-        dot(materialNormal.xyz, materialNormal.xyz) > SquaredLengthEpsilon;
+           dot(materialNormal.xyz, materialNormal.xyz) > SquaredLengthEpsilon;
 }
 vec3 UnitVector(vec3 vector)
 {
@@ -71,19 +72,23 @@ bool ReconstructPosition(vec2 pixel, float depth, out vec3 position)
 {
     vec2 uv = (pixel + PixelCenter) * Horizon.ViewportRadiusBias.xy;
     // Undo the geometry stage's clip-Y flip for the CPU camera convention.
-    vec4 homogeneous = Horizon.InverseViewProjection *
-        vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+    vec4 homogeneous = Horizon.InverseViewProjection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
     position = vec3(0.0);
-    if (abs(homogeneous.w) < HomogeneousEpsilon) return false;
+    if (abs(homogeneous.w) < HomogeneousEpsilon)
+    {
+        return false;
+    }
     position = homogeneous.xyz / homogeneous.w;
     return !any(isnan(position)) && !any(isinf(position));
 }
 bool ProjectRadius(vec3 position, vec3 direction, vec2 centerUv, out vec2 pixelOffset)
 {
-    vec4 projected = Horizon.ViewProjection *
-        vec4(position + direction * Horizon.ViewportRadiusBias.z, 1.0);
+    vec4 projected = Horizon.ViewProjection * vec4(position + direction * Horizon.ViewportRadiusBias.z, 1.0);
     pixelOffset = vec2(0.0);
-    if (any(isnan(projected)) || any(isinf(projected)) || projected.w <= HomogeneousEpsilon) return false;
+    if (any(isnan(projected)) || any(isinf(projected)) || projected.w <= HomogeneousEpsilon)
+    {
+        return false;
+    }
     vec2 ndc = projected.xy / projected.w;
     vec2 uv = vec2(ndc.x * PixelCenter + PixelCenter, PixelCenter - ndc.y * PixelCenter);
     pixelOffset = (uv - centerUv) / Horizon.ViewportRadiusBias.xy;
@@ -105,14 +110,23 @@ float HorizonVisibility(ivec2 pixel, float depth, vec3 position, vec3 normal)
         float angle = rotation + 2.0 * Pi * float(directionIndex) / float(DirectionCount);
         vec2 screenDirection = vec2(cos(angle), sin(angle));
         vec3 adjacent;
-        if (!ReconstructPosition(vec2(pixel) + screenDirection, depth, adjacent)) continue;
+        if (!ReconstructPosition(vec2(pixel) + screenDirection, depth, adjacent))
+        {
+            continue;
+        }
         vec3 direction = adjacent - position;
         direction -= viewAxis * dot(direction, viewAxis);
         float directionSquared = dot(direction, direction);
-        if (directionSquared <= SquaredLengthEpsilon) continue;
+        if (directionSquared <= SquaredLengthEpsilon)
+        {
+            continue;
+        }
         direction *= inversesqrt(directionSquared);
         vec2 pixelOffset;
-        if (!ProjectRadius(position, direction, centerUv, pixelOffset)) continue;
+        if (!ProjectRadius(position, direction, centerUv, pixelOffset))
+        {
+            continue;
+        }
 
         float largestHorizon = 0.0;
         ivec2 previousPixel = pixel;
@@ -121,22 +135,40 @@ float HorizonVisibility(ivec2 pixel, float depth, vec3 position, vec3 normal)
             float fraction = float(step) / float(StepsPerDirection);
             vec2 snapped = floor(vec2(pixel) + pixelOffset * fraction + PixelCenter);
             // Check the floating coordinate before converting it to an integer.
-            if (any(lessThan(snapped, vec2(0.0))) || any(greaterThanEqual(snapped, vec2(extent)))) continue;
+            if (any(lessThan(snapped, vec2(0.0))) || any(greaterThanEqual(snapped, vec2(extent))))
+            {
+                continue;
+            }
             ivec2 neighbor = ivec2(snapped);
-            if (all(equal(neighbor, previousPixel)) || all(equal(neighbor, pixel))) continue;
+            if (all(equal(neighbor, previousPixel)) || all(equal(neighbor, pixel)))
+            {
+                continue;
+            }
             previousPixel = neighbor;
             float neighborDepth = DepthAt(neighbor);
-            if (neighborDepth >= ClearDepth) continue;
+            if (neighborDepth >= ClearDepth)
+            {
+                continue;
+            }
             vec3 neighborPosition;
-            if (!ReconstructPosition(vec2(neighbor), neighborDepth, neighborPosition)) continue;
+            if (!ReconstructPosition(vec2(neighbor), neighborDepth, neighborPosition))
+            {
+                continue;
+            }
             vec3 delta = neighborPosition - position;
             float distanceSquared = dot(delta, delta);
-            if (distanceSquared <= SquaredLengthEpsilon || distanceSquared >= radiusSquared) continue;
+            if (distanceSquared <= SquaredLengthEpsilon || distanceSquared >= radiusSquared)
+            {
+                continue;
+            }
 
             float elevation = dot(delta, viewAxis);
             vec3 actualDirection = delta - viewAxis * elevation;
             float lateralSquared = dot(actualDirection, actualDirection);
-            if (lateralSquared <= SquaredLengthEpsilon) continue;
+            if (lateralSquared <= SquaredLengthEpsilon)
+            {
+                continue;
+            }
             actualDirection *= inversesqrt(lateralSquared);
             float tangentAngle = atan(-dot(normal, actualDirection), normalView);
             float biasedTangent = clamp(tangentAngle + Horizon.ViewportRadiusBias.w, -HalfPi, HalfPi);
@@ -162,9 +194,15 @@ float FilterVisibility(ivec2 pixel, vec3 position, vec3 normal)
         ivec2 neighbor = clamp(pixel + axis * offset, ivec2(0), extent - 1);
         float depth = DepthAt(neighbor);
         vec4 neighborNormal = NormalAt(neighbor);
-        if (!IsLitSurface(depth, neighborNormal)) continue;
+        if (!IsLitSurface(depth, neighborNormal))
+        {
+            continue;
+        }
         vec3 neighborPosition;
-        if (!ReconstructPosition(vec2(neighbor), depth, neighborPosition)) continue;
+        if (!ReconstructPosition(vec2(neighbor), depth, neighborPosition))
+        {
+            continue;
+        }
         float viewDistance = dot(neighborPosition - position, Horizon.ForwardIntensity.xyz);
         float spatialDistance = float(offset) / SpatialSigma;
         float normalizedDepth = viewDistance / depthSigma;
@@ -191,7 +229,8 @@ void main()
     bool lit = IsLitSurface(depth, materialNormal) && ReconstructPosition(vec2(pixel), depth, position);
     if (Horizon.Options.x == CompositePass)
     {
-        float visibility = lit ? clamp(texelFetch(sampler2D(PreviousVisibility, PointSampler), pixel, 0).r, 0.0, 1.0) : 1.0;
+        float visibility =
+            lit ? clamp(texelFetch(sampler2D(PreviousVisibility, PointSampler), pixel, 0).r, 0.0, 1.0) : 1.0;
         vec3 ambient = texelFetch(sampler2D(AmbientMetallic, PointSampler), pixel, 0).rgb;
         // RGB-only reverse subtraction consumes the loaded HDR target, never a
         // scene-color sample. Direct illumination, emission and alpha survive.
@@ -202,8 +241,8 @@ void main()
     if (lit)
     {
         vec3 normal = UnitVector(materialNormal.xyz);
-        visibility = Horizon.Options.x == EstimatePass
-            ? HorizonVisibility(pixel, depth, position, normal) : FilterVisibility(pixel, position, normal);
+        visibility = Horizon.Options.x == EstimatePass ? HorizonVisibility(pixel, depth, position, normal)
+                                                       : FilterVisibility(pixel, position, normal);
     }
     OutValue = vec4(visibility, visibility, visibility, 1.0);
 }

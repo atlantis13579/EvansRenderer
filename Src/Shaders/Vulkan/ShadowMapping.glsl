@@ -1,4 +1,7 @@
 #version 450
+
+#include "TextureSampling.glsl"
+
 // Vulkan single-map depth generation, with no cross-API source translation.
 // Williams, "Casting curved shadows on curved surfaces" (SIGGRAPH 1978),
 // doi:10.1145/800248.807402. This produces visibility depth; shading files still
@@ -19,7 +22,8 @@ layout(set = 0, binding = 0, std140, row_major) uniform ShadowDraw
     vec4 CameraLightCount;
     vec4 RenderParameters;
     uvec4 TextureFlags;
-} Draw;
+}
+Draw;
 #ifdef EVANS_VERTEX_STAGE
 layout(location = 0) in vec3 InPosition;
 layout(location = 2) in vec4 InColor;
@@ -46,18 +50,26 @@ const vec2 InterleavedDirection = vec2(0.06711056, 0.00583715);
 void main()
 {
     float diffuseAlpha = Draw.TextureFlags.x != 0u
-        ? texture(sampler2D(DiffuseImage, MaterialSampler), UV).a : 1.0;
+                             ? EVSampleSeparate(DiffuseImage, MaterialSampler, UV, float(Draw.TextureFlags.x)).a
+                             : 1.0;
     float opacityTexture = Draw.TextureFlags.z != 0u
-        ? texture(sampler2D(OpacityImage, MaterialSampler), UV).r : 1.0;
+                               ? EVSampleSeparate(OpacityImage, MaterialSampler, UV, float(Draw.TextureFlags.z)).r
+                               : 1.0;
     float coverage = clamp(Opacity * Draw.MaterialParameters.y * diffuseAlpha * opacityTexture, 0.0, 1.0);
     if (Draw.MaterialParameters.z > 0.0)
     {
-        if (coverage < Draw.MaterialParameters.z) discard;
+        if (coverage < Draw.MaterialParameters.z)
+        {
+            discard;
+        }
     }
     else if (Draw.RenderParameters.w > EnabledThreshold)
     {
         float threshold = fract(InterleavedMultiplier * fract(dot(floor(gl_FragCoord.xy), InterleavedDirection)));
-        if (coverage <= 0.0 || coverage < threshold) discard;
+        if (coverage <= 0.0 || coverage < threshold)
+        {
+            discard;
+        }
     }
 }
 #endif

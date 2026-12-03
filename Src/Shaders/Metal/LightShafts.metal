@@ -12,7 +12,10 @@ struct ShaftParameters
     float4 DecayDepthBiasImageSize;
     uint4 SampleCountPhaseVisible;
 };
-struct ShaftRasterVertex { float4 Position [[position]]; };
+struct ShaftRasterVertex
+{
+    float4 Position [[position]];
+};
 constant uint ShaftMaskPhase = 0;
 constant float ShaftPixelCenter = 0.5;
 constant float ShaftHalfFloatLimit = 65504.0;
@@ -20,15 +23,19 @@ constant float ShaftHalfFloatLimit = 65504.0;
 vertex ShaftRasterVertex ShaftVertexMain(uint vertexIndex [[vertex_id]])
 {
     const float OverscanCorner = 3.0;
-    float2 corner = vertexIndex == 0 ? float2(-1.0, -1.0) :
-        vertexIndex == 1 ? float2(OverscanCorner, -1.0) : float2(-1.0, OverscanCorner);
+    float2 corner = vertexIndex == 0   ? float2(-1.0, -1.0)
+                    : vertexIndex == 1 ? float2(OverscanCorner, -1.0)
+                                       : float2(-1.0, OverscanCorner);
     return {float4(corner, 0.0, 1.0)};
 }
 
 float ShaftReadMask(texture2d<float, access::read> mask, int2 pixel)
 {
     int2 extent = int2(mask.get_width(), mask.get_height());
-    if (any(pixel < int2(0)) || any(pixel >= extent)) return 0.0;
+    if (any(pixel < int2(0)) || any(pixel >= extent))
+    {
+        return 0.0;
+    }
     return mask.read(uint2(pixel)).r;
 }
 
@@ -45,10 +52,10 @@ float ShaftBilinearMask(texture2d<float, access::read> mask, float2 coordinate)
 }
 
 fragment float4 ShaftFragmentMain(ShaftRasterVertex raster [[stage_in]],
-    constant ShaftParameters& parameters [[buffer(0)]],
-    texture2d<float, access::read> scene [[texture(0)]],
-    depth2d<float, access::read> opaqueDepth [[texture(1)]],
-    texture2d<float, access::read> mask [[texture(2)]])
+                                  constant ShaftParameters& parameters [[buffer(0)]],
+                                  texture2d<float, access::read> scene [[texture(0)]],
+                                  depth2d<float, access::read> opaqueDepth [[texture(1)]],
+                                  texture2d<float, access::read> mask [[texture(2)]])
 {
     // Metal raster positions, texture rows and the host emitter projection all
     // start at the top-left; canonical depth already occupies [0,1].
@@ -58,7 +65,8 @@ fragment float4 ShaftFragmentMain(ShaftRasterVertex raster [[stage_in]],
     if (parameters.SampleCountPhaseVisible.y == ShaftMaskPhase)
     {
         float coverage = 0.0;
-        if (sourceVisible && opaqueDepth.read(pixel) + parameters.DecayDepthBiasImageSize.y >= parameters.EmitterUVDepthRadius.z)
+        if (sourceVisible &&
+            opaqueDepth.read(pixel) + parameters.DecayDepthBiasImageSize.y >= parameters.EmitterUVDepthRadius.z)
         {
             float2 separation = uv - parameters.EmitterUVDepthRadius.xy;
             separation.x *= parameters.DecayDepthBiasImageSize.z / parameters.DecayDepthBiasImageSize.w;
@@ -69,7 +77,10 @@ fragment float4 ShaftFragmentMain(ShaftRasterVertex raster [[stage_in]],
     }
 
     float4 background = scene.read(pixel);
-    if (!sourceVisible) return background;
+    if (!sourceVisible)
+    {
+        return background;
+    }
     uint sampleCount = parameters.SampleCountPhaseVisible.x;
     float integral = 0.0;
     for (uint sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex)

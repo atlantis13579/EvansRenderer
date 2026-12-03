@@ -23,11 +23,17 @@ namespace Evans::Techniques
     inline float LightRangeWindow(float x, float y, float z, float requestedRange) noexcept
     {
         const float range = CanonicalLightRange(requestedRange);
-        if (range == 0.0f) return 1.0f;
-        if (std::max({std::abs(x), std::abs(y), std::abs(z)}) >= range) return 0.0f;
+        if (range == 0.0f)
+        {
+            return 1.0f;
+        }
+        if (std::max({std::abs(x), std::abs(y), std::abs(z)}) >= range)
+        {
+            return 0.0f;
+        }
         const float nx = x / range, ny = y / range, nz = z / range;
         const float relativeSquaredDistance = nx * nx + ny * ny + nz * nz;
         const float window = std::max(1.0f - relativeSquaredDistance * relativeSquaredDistance, 0.0f);
         return window * window;
     }
-}
+} // namespace Evans::Techniques

@@ -18,4 +18,4 @@ namespace Evans::Renderer
     // original radially symmetric BSSRDF. The CPU integrates bins instead of
     // evaluating its singular center point. No fixed skin-color kernel is baked.
     [[nodiscard]] SubsurfaceKernel BuildSubsurfaceKernel(const Techniques::SubsurfaceScatteringSettings& settings);
-}
+} // namespace Evans::Renderer

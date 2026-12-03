@@ -7,20 +7,27 @@ Texture2D<float4> Accumulation : register(t0);
 Texture2D<float> Revealage : register(t1);
 Texture2DMS<float4> SampleAccumulation : register(t2);
 Texture2DMS<float> SampleRevealage : register(t3);
-struct FullscreenVertex { float4 Position : SV_Position; };
+struct FullscreenVertex
+{
+    float4 Position : SV_Position;
+};
 FullscreenVertex VSMain(uint vertexIndex : SV_VertexID)
 {
     const float FullscreenExtent = 3.0;
     FullscreenVertex output;
-    float2 corner = vertexIndex == 0 ? float2(-1.0, -1.0) :
-        vertexIndex == 1 ? float2(FullscreenExtent, -1.0) : float2(-1.0, FullscreenExtent);
+    float2 corner = vertexIndex == 0   ? float2(-1.0, -1.0)
+                    : vertexIndex == 1 ? float2(FullscreenExtent, -1.0)
+                                       : float2(-1.0, FullscreenExtent);
     output.Position = float4(corner, 0.0, 1.0);
     return output;
 }
 float4 ResolveStatistics(float4 accumulated, float revealage)
 {
     const float MaximumHalfFloatRadiance = 65504.0;
-    if (accumulated.a <= 0.0) return 0.0;
+    if (accumulated.a <= 0.0)
+    {
+        return 0.0;
+    }
     float3 radiance = clamp(accumulated.rgb / accumulated.a, 0.0, MaximumHalfFloatRadiance);
     return float4(radiance, 1.0 - saturate(revealage));
 }

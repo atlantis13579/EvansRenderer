@@ -17,7 +17,12 @@ namespace Evans::Renderer
         bool BakeBackFaces = true;
     };
 
-    enum class LightmapTexelKind : std::uint8_t { Empty, Surface, Gutter };
+    enum class LightmapTexelKind : std::uint8_t
+    {
+        Empty,
+        Surface,
+        Gutter
+    };
 
     struct BakedLightmap
     {
@@ -35,4 +40,4 @@ namespace Evans::Renderer
         std::uint64_t SurfaceSampleCount = 0, SurfaceHitCount = 0, ShadowQueryCount = 0;
     };
 
-}
+} // namespace Evans::Renderer

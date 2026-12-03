@@ -21,59 +21,54 @@
 
 namespace
 {
-using Evans::Editor::DemoDescriptor;
-using Evans::Editor::DemoId;
-using Evans::Editor::EditorCore;
-using Evans::Editor::EditorPresentationAPI;
-using Evans::Editor::FillMode;
-using Evans::Editor::IEditorPresenter;
-using Evans::Editor::Rect;
+    using Evans::Editor::DemoDescriptor;
+    using Evans::Editor::DemoId;
+    using Evans::Editor::EditorCore;
+    using Evans::Editor::EditorPresentationAPI;
+    using Evans::Editor::FillMode;
+    using Evans::Editor::IEditorPresenter;
+    using Evans::Editor::Rect;
 
-constexpr int EditorPanelX = 10;
-constexpr int EditorPanelY = 10;
-constexpr int EditorPanelWidth = 360;
-constexpr int EditorPanelGap = 10;
-constexpr int EditorViewportMargin = 10;
-constexpr int InitialWidth = 1280;
-constexpr int InitialHeight = 720;
+    constexpr int EditorPanelX = 10;
+    constexpr int EditorPanelY = 10;
+    constexpr int EditorPanelWidth = 360;
+    constexpr int EditorPanelGap = 10;
+    constexpr int EditorViewportMargin = 10;
+    constexpr int InitialWidth = 1280;
+    constexpr int InitialHeight = 720;
 
-Rect EditorViewportBounds(int clientWidth, int clientHeight)
-{
-    const float left = static_cast<float>(
-        EditorPanelX + EditorPanelWidth + EditorPanelGap);
-    const float top = static_cast<float>(EditorViewportMargin);
-    return {
-        left,
-        top,
-        std::max(1.0f, static_cast<float>(clientWidth) - left - EditorViewportMargin),
-        std::max(1.0f, static_cast<float>(clientHeight) - top - EditorViewportMargin)};
-}
-
-int DemoSelectionIndex(DemoId selectedDemo)
-{
-    const std::vector<DemoDescriptor>& demos =
-        Evans::Editor::DemoCatalog::Descriptors();
-    for (std::size_t index = 0; index < demos.size(); ++index)
+    Rect EditorViewportBounds(int clientWidth, int clientHeight)
     {
-        if (demos[index].Id == selectedDemo)
-        {
-            return static_cast<int>(index);
-        }
+        const float left = static_cast<float>(EditorPanelX + EditorPanelWidth + EditorPanelGap);
+        const float top = static_cast<float>(EditorViewportMargin);
+        return {left, top, std::max(1.0f, static_cast<float>(clientWidth) - left - EditorViewportMargin),
+                std::max(1.0f, static_cast<float>(clientHeight) - top - EditorViewportMargin)};
     }
-    return 0;
-}
 
-NSString* StringFromUtf8(const std::string& text)
-{
-    NSString* converted = [NSString stringWithUTF8String:text.c_str()];
-    return converted != nil ? converted : @"Unknown Evans error";
-}
+    int DemoSelectionIndex(DemoId selectedDemo)
+    {
+        const std::vector<DemoDescriptor>& demos = Evans::Editor::DemoCatalog::Descriptors();
+        for (std::size_t index = 0; index < demos.size(); ++index)
+        {
+            if (demos[index].Id == selectedDemo)
+            {
+                return static_cast<int>(index);
+            }
+        }
+        return 0;
+    }
+
+    NSString* StringFromUtf8(const std::string& text)
+    {
+        NSString* converted = [NSString stringWithUTF8String:text.c_str()];
+        return converted != nil ? converted : @"Unknown Evans error";
+    }
 
 } // namespace
 
 @interface EvansEditorView : NSView
 {
-@private
+  @private
     std::unique_ptr<EditorCore> Editor_;
     std::unique_ptr<IEditorPresenter> Presenter_;
     std::chrono::steady_clock::time_point LastTick_;
@@ -119,7 +114,7 @@ NSString* StringFromUtf8(const std::string& text)
         WheelRemainder_ = 0.0;
         MouseButtons_ = 0;
         CameraRotateCapture_ = NO;
-    LightDragCapture_=NO;
+        LightDragCapture_ = NO;
         Running_ = NO;
     }
     return self;
@@ -192,7 +187,7 @@ NSString* StringFromUtf8(const std::string& text)
             return NO;
         }
 
-        auto editor = std::make_unique<EditorCore>(Evans::Editor::ResolveContentRoot());
+        std::unique_ptr<EditorCore> editor = std::make_unique<EditorCore>(Evans::Editor::ResolveContentRoot());
         Evans::Editor::RegisterModuleAdapters(*editor);
         editor->SetPickHandler(Evans::Editor::CreatePickHandler());
 
@@ -200,9 +195,8 @@ NSString* StringFromUtf8(const std::string& text)
         // selections continue to use Metal only as their presentation surface.
         editor->SelectBackend("renderer.metal");
         const Evans::Editor::Rect viewport = EditorViewportBounds(ClientWidth_, ClientHeight_);
-        editor->ResizeViewport(
-            static_cast<std::uint32_t>(std::max(viewport.Width, 1.0f)),
-            static_cast<std::uint32_t>(std::max(viewport.Height, 1.0f)));
+        editor->ResizeViewport(static_cast<std::uint32_t>(std::max(viewport.Width, 1.0f)),
+                               static_cast<std::uint32_t>(std::max(viewport.Height, 1.0f)));
 
         Presenter_ = std::move(presenter);
         Editor_ = std::move(editor);
@@ -212,7 +206,7 @@ NSString* StringFromUtf8(const std::string& text)
 
         Editor_->SetContinuousRendering(true);
         Editor_->SetGpuPresentation(true);
-        [self performSelector:@selector(frameTimer:) withObject:nil afterDelay:0.0 inModes:@[NSRunLoopCommonModes]];
+        [self performSelector:@selector(frameTimer:) withObject:nil afterDelay:0.0 inModes:@[ NSRunLoopCommonModes ]];
         return YES;
     }
     catch (const std::exception& exception)
@@ -257,17 +251,15 @@ NSString* StringFromUtf8(const std::string& text)
     ClientHeight_ = std::max(1, static_cast<int>(std::lround(NSHeight(bounds))));
     MouseX_ = std::clamp(MouseX_, 0, ClientWidth_ - 1);
     MouseY_ = std::clamp(MouseY_, 0, ClientHeight_ - 1);
-    if (Presenter_ != nullptr && Presenter_->IsInitialized() &&
-        !Presenter_->Resize(ClientWidth_, ClientHeight_))
+    if (Presenter_ != nullptr && Presenter_->IsInitialized() && !Presenter_->Resize(ClientWidth_, ClientHeight_))
     {
         PresentationError_ = Presenter_->LastError();
     }
     if (Editor_ != nullptr)
     {
         const Evans::Editor::Rect viewport = EditorViewportBounds(ClientWidth_, ClientHeight_);
-        Editor_->ResizeViewport(
-            static_cast<std::uint32_t>(std::max(viewport.Width, 1.0f)),
-            static_cast<std::uint32_t>(std::max(viewport.Height, 1.0f)));
+        Editor_->ResizeViewport(static_cast<std::uint32_t>(std::max(viewport.Width, 1.0f)),
+                                static_cast<std::uint32_t>(std::max(viewport.Height, 1.0f)));
     }
 }
 
@@ -279,16 +271,9 @@ NSString* StringFromUtf8(const std::string& text)
     }
 
     const int panelHeight = std::max(120, ClientHeight_ - EditorPanelY * 2);
-    imguiBeginScrollArea(
-        "Evans",
-        EditorPanelX,
-        EditorPanelY,
-        EditorPanelWidth,
-        panelHeight,
-        &PanelScroll_);
+    imguiBeginScrollArea("Evans", EditorPanelX, EditorPanelY, EditorPanelWidth, panelHeight, &PanelScroll_);
 
-    const std::vector<DemoDescriptor>& demos =
-        Evans::Editor::DemoCatalog::Descriptors();
+    const std::vector<DemoDescriptor>& demos = Evans::Editor::DemoCatalog::Descriptors();
     std::vector<const char*> demoLabels;
     demoLabels.reserve(demos.size());
     for (const DemoDescriptor& demo : demos)
@@ -296,11 +281,7 @@ NSString* StringFromUtf8(const std::string& text)
         demoLabels.push_back(demo.Name.data());
     }
     int demoIndex = DemoSelectionIndex(Editor_->SelectedDemo());
-    if (!demoLabels.empty() && imguiCombo(
-            "Scene",
-            &demoIndex,
-            demoLabels.data(),
-            static_cast<int>(demoLabels.size())))
+    if (!demoLabels.empty() && imguiCombo("Scene", &demoIndex, demoLabels.data(), static_cast<int>(demoLabels.size())))
     {
         Editor_->SelectDemo(demos[static_cast<std::size_t>(demoIndex)].Id);
     }
@@ -311,8 +292,7 @@ NSString* StringFromUtf8(const std::string& text)
     imguiLabel("Status");
     if (Presenter_ != nullptr)
     {
-        const std::string presentation = std::string("Presentation: ") +
-            Evans::Editor::ToString(Presenter_->API());
+        const std::string presentation = std::string("Presentation: ") + Evans::Editor::ToString(Presenter_->API());
         imguiValue(presentation.c_str());
     }
     if (!PresentationError_.empty())
@@ -326,8 +306,7 @@ NSString* StringFromUtf8(const std::string& text)
 
 - (void)renderNow
 {
-    if (!Running_ || Editor_ == nullptr || Presenter_ == nullptr ||
-        !Presenter_->IsInitialized())
+    if (!Running_ || Editor_ == nullptr || Presenter_ == nullptr || !Presenter_->IsInitialized())
     {
         return;
     }
@@ -339,13 +318,9 @@ NSString* StringFromUtf8(const std::string& text)
     }
 
     const Evans::Editor::Rect viewport = EditorViewportBounds(ClientWidth_, ClientHeight_);
-    if (!Presenter_->BeginFrame(
-            Editor_->ViewportImage(),
-            Editor_->ViewportRevision(),
-            static_cast<int>(viewport.X),
-            static_cast<int>(viewport.Y),
-            static_cast<int>(viewport.Width),
-            static_cast<int>(viewport.Height)))
+    if (!Presenter_->BeginFrame(Editor_->ViewportImage(), Editor_->ViewportRevision(), static_cast<int>(viewport.X),
+                                static_cast<int>(viewport.Y), static_cast<int>(viewport.Width),
+                                static_cast<int>(viewport.Height)))
     {
         PresentationError_ = Presenter_->LastError();
         return;
@@ -353,14 +328,10 @@ NSString* StringFromUtf8(const std::string& text)
 
     // AppKit events use a bottom-left origin. MouseY_ is kept in the
     // top-left viewport convention and converted back for Riemann ImGui.
-    imguiBeginFrame(
-        MouseX_,
-        ClientHeight_ - 1 - MouseY_,
-        MouseButtons_,
-        MouseWheel_);
+    imguiBeginFrame(MouseX_, ClientHeight_ - 1 - MouseY_, MouseButtons_, MouseWheel_);
     MouseWheel_ = 0;
     [self drawEditorImgui];
-    Evans::Editor::DrawViewportStatus(*Editor_,viewport,ClientHeight_);
+    Evans::Editor::DrawViewportStatus(*Editor_, viewport, ClientHeight_);
     imguiEndFrame();
     Presenter_->DrawImgui();
     if (!Presenter_->EndFrame())
@@ -380,11 +351,8 @@ NSString* StringFromUtf8(const std::string& text)
     }
 
     NSAutoreleasePool* framePool = [[NSAutoreleasePool alloc] init];
-    const auto now = std::chrono::steady_clock::now();
-    const float deltaSeconds = std::clamp(
-        std::chrono::duration<float>(now - LastTick_).count(),
-        0.0f,
-        0.1f);
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    const float deltaSeconds = std::clamp(std::chrono::duration<float>(now - LastTick_).count(), 0.0f, 0.1f);
     LastTick_ = now;
 
     // Tick only polls futures and advances realtime scenes; it never waits for
@@ -392,33 +360,39 @@ NSString* StringFromUtf8(const std::string& text)
     Editor_->Tick(deltaSeconds);
     [self renderNow];
     [framePool drain];
-    if (Running_) [self performSelector:@selector(frameTimer:) withObject:nil afterDelay:0.0 inModes:@[NSRunLoopCommonModes]];
+    if (Running_)
+    {
+        [self performSelector:@selector(frameTimer:) withObject:nil afterDelay:0.0 inModes:@[ NSRunLoopCommonModes ]];
+    }
 }
 
 - (void)updateMouseFromEvent:(NSEvent*)event
 {
     const NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
-    MouseX_ = std::clamp(
-        static_cast<int>(std::lround(point.x)),
-        0,
-        std::max(ClientWidth_ - 1, 0));
-    MouseY_ = std::clamp(
-        static_cast<int>(std::lround(ClientHeight_ - 1.0 - point.y)),
-        0,
-        std::max(ClientHeight_ - 1, 0));
+    MouseX_ = std::clamp(static_cast<int>(std::lround(point.x)), 0, std::max(ClientWidth_ - 1, 0));
+    MouseY_ =
+        std::clamp(static_cast<int>(std::lround(ClientHeight_ - 1.0 - point.y)), 0, std::max(ClientHeight_ - 1, 0));
 }
 
 - (void)mouseMoved:(NSEvent*)event
 {
     [self updateMouseFromEvent:event];
-    if (Editor_ != nullptr) Editor_->HandleDemoPointer(float(MouseX_),float(MouseY_),
-        EditorViewportBounds(ClientWidth_,ClientHeight_).Contains(float(MouseX_),float(MouseY_)));
+    if (Editor_ != nullptr)
+    {
+        Editor_->HandleDemoPointer(
+            float(MouseX_), float(MouseY_),
+            EditorViewportBounds(ClientWidth_, ClientHeight_).Contains(float(MouseX_), float(MouseY_)));
+    }
 }
 
 - (void)mouseDragged:(NSEvent*)event
 {
     [self mouseMoved:event];
-    if (Editor_ && LightDragCapture_) Editor_->HandleLightPointer(float(MouseX_),float(MouseY_),EditorViewportBounds(ClientWidth_,ClientHeight_),true);
+    if (Editor_ && LightDragCapture_)
+    {
+        Editor_->HandleLightPointer(float(MouseX_), float(MouseY_), EditorViewportBounds(ClientWidth_, ClientHeight_),
+                                    true);
+    }
 }
 
 - (void)rightMouseDragged:(NSEvent*)event
@@ -426,10 +400,8 @@ NSString* StringFromUtf8(const std::string& text)
     [self updateMouseFromEvent:event];
     if (Editor_ != nullptr)
     {
-        Editor_->HandleCameraPointer(
-            static_cast<float>(MouseX_),
-            static_cast<float>(MouseY_),
-            CameraRotateCapture_ == YES);
+        Editor_->HandleCameraPointer(static_cast<float>(MouseX_), static_cast<float>(MouseY_),
+                                     CameraRotateCapture_ == YES);
     }
 }
 
@@ -440,11 +412,11 @@ NSString* StringFromUtf8(const std::string& text)
     if (Editor_ != nullptr)
     {
         const Evans::Editor::Rect viewport = EditorViewportBounds(ClientWidth_, ClientHeight_);
-        LightDragCapture_=Editor_->HandleLightPointer(float(MouseX_),float(MouseY_),viewport,true);
-        if (!LightDragCapture_) Editor_->HandleViewportPointer(
-            static_cast<float>(MouseX_),
-            static_cast<float>(MouseY_),
-            viewport);
+        LightDragCapture_ = Editor_->HandleLightPointer(float(MouseX_), float(MouseY_), viewport, true);
+        if (!LightDragCapture_)
+        {
+            Editor_->HandleViewportPointer(static_cast<float>(MouseX_), static_cast<float>(MouseY_), viewport);
+        }
     }
     [self renderNow];
 }
@@ -452,8 +424,12 @@ NSString* StringFromUtf8(const std::string& text)
 - (void)mouseUp:(NSEvent*)event
 {
     [self updateMouseFromEvent:event];
-    if (Editor_) Editor_->HandleLightPointer(float(MouseX_),float(MouseY_),EditorViewportBounds(ClientWidth_,ClientHeight_),false);
-    LightDragCapture_=NO;
+    if (Editor_)
+    {
+        Editor_->HandleLightPointer(float(MouseX_), float(MouseY_), EditorViewportBounds(ClientWidth_, ClientHeight_),
+                                    false);
+    }
+    LightDragCapture_ = NO;
     MouseButtons_ &= static_cast<unsigned char>(~IMGUI_MBUT_LEFT);
     [self renderNow];
 }
@@ -463,15 +439,11 @@ NSString* StringFromUtf8(const std::string& text)
     [self updateMouseFromEvent:event];
     MouseButtons_ |= IMGUI_MBUT_RIGHT;
     const Evans::Editor::Rect viewport = EditorViewportBounds(ClientWidth_, ClientHeight_);
-    CameraRotateCapture_ = viewport.Contains(
-        static_cast<float>(MouseX_),
-        static_cast<float>(MouseY_));
+    CameraRotateCapture_ = viewport.Contains(static_cast<float>(MouseX_), static_cast<float>(MouseY_));
     if (Editor_ != nullptr)
     {
-        Editor_->HandleCameraPointer(
-            static_cast<float>(MouseX_),
-            static_cast<float>(MouseY_),
-            CameraRotateCapture_ == YES);
+        Editor_->HandleCameraPointer(static_cast<float>(MouseX_), static_cast<float>(MouseY_),
+                                     CameraRotateCapture_ == YES);
     }
     [[self window] makeFirstResponder:self];
     [self renderNow];
@@ -482,13 +454,10 @@ NSString* StringFromUtf8(const std::string& text)
     [self updateMouseFromEvent:event];
     MouseButtons_ &= static_cast<unsigned char>(~IMGUI_MBUT_RIGHT);
     CameraRotateCapture_ = NO;
-    LightDragCapture_=NO;
+    LightDragCapture_ = NO;
     if (Editor_ != nullptr)
     {
-        Editor_->HandleCameraPointer(
-            static_cast<float>(MouseX_),
-            static_cast<float>(MouseY_),
-            false);
+        Editor_->HandleCameraPointer(static_cast<float>(MouseX_), static_cast<float>(MouseY_), false);
     }
     [self renderNow];
 }
@@ -500,6 +469,17 @@ NSString* StringFromUtf8(const std::string& text)
         [super keyDown:event];
         return;
     }
+    if (imguiWantsTextInput() && [event type] == NSEventTypeKeyDown)
+    {
+        Editor_->ClearCameraInput();
+        NSString* input = [event characters];
+        for (NSUInteger index = 0; index < [input length]; ++index)
+        {
+            imguiInputCharacter([input characterAtIndex:index]);
+        }
+        [self renderNow];
+        return;
+    }
     NSString* characters = [event charactersIgnoringModifiers];
     if ([characters length] != 1)
     {
@@ -507,8 +487,7 @@ NSString* StringFromUtf8(const std::string& text)
         return;
     }
     const unichar key = [characters characterAtIndex:0];
-    if (key == 'w' || key == 'W' || key == 'a' || key == 'A' ||
-        key == 's' || key == 'S' || key == 'd' || key == 'D')
+    if (key == 'w' || key == 'W' || key == 'a' || key == 'A' || key == 's' || key == 'S' || key == 'd' || key == 'D')
     {
         Editor_->SetCameraMovementKey(static_cast<char>(key), true);
         return;
@@ -530,8 +509,7 @@ NSString* StringFromUtf8(const std::string& text)
         return;
     }
     const unichar key = [characters characterAtIndex:0];
-    if (key == 'w' || key == 'W' || key == 'a' || key == 'A' ||
-        key == 's' || key == 'S' || key == 'd' || key == 'D')
+    if (key == 'w' || key == 'W' || key == 'a' || key == 'A' || key == 's' || key == 'S' || key == 'd' || key == 'D')
     {
         Editor_->SetCameraMovementKey(static_cast<char>(key), false);
         return;
@@ -541,8 +519,9 @@ NSString* StringFromUtf8(const std::string& text)
 
 - (BOOL)resignFirstResponder
 {
+    imguiCancelTextInput();
     CameraRotateCapture_ = NO;
-    LightDragCapture_=NO;
+    LightDragCapture_ = NO;
     MouseButtons_ &= static_cast<unsigned char>(~IMGUI_MBUT_RIGHT);
     if (Editor_ != nullptr)
     {
@@ -558,7 +537,13 @@ NSString* StringFromUtf8(const std::string& text)
     const int wheelSteps = static_cast<int>(WheelRemainder_);
     if (wheelSteps != 0)
     {
-        MouseWheel_ = std::clamp(MouseWheel_ + wheelSteps, -64, 64);
+        const NSEventModifierFlags modifiers = [event modifierFlags];
+        if (!EditorViewportBounds(ClientWidth_, ClientHeight_).Contains(float(MouseX_), float(MouseY_)) ||
+            !Editor_->ScrollRenderView(wheelSteps, (modifiers & NSEventModifierFlagShift) != 0,
+                                       (modifiers & NSEventModifierFlagControl) != 0))
+        {
+            MouseWheel_ = std::clamp(MouseWheel_ + wheelSteps, -64, 64);
+        }
         WheelRemainder_ -= wheelSteps;
         [self renderNow];
     }
@@ -568,7 +553,7 @@ NSString* StringFromUtf8(const std::string& text)
 
 @interface EvansApplicationDelegate : NSObject <NSApplicationDelegate>
 {
-@private
+  @private
     NSWindow* Window_;
     EvansEditorView* EditorView_;
     int ExitCode_;
@@ -577,7 +562,6 @@ NSString* StringFromUtf8(const std::string& text)
 - (int)exitCode;
 
 @end
-
 
 @implementation EvansApplicationDelegate
 
@@ -607,22 +591,17 @@ NSString* StringFromUtf8(const std::string& text)
 - (void)applicationDidFinishLaunching:(NSNotification*)notification
 {
     (void)notification;
-    const NSWindowStyleMask style =
-        NSWindowStyleMaskTitled |
-        NSWindowStyleMaskClosable |
-        NSWindowStyleMaskMiniaturizable |
-        NSWindowStyleMaskResizable;
-    Window_ = [[NSWindow alloc]
-        initWithContentRect:NSMakeRect(0.0, 0.0, InitialWidth, InitialHeight)
-        styleMask:style
-        backing:NSBackingStoreBuffered
-        defer:NO];
+    const NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    Window_ = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, InitialWidth, InitialHeight)
+                                          styleMask:style
+                                            backing:NSBackingStoreBuffered
+                                              defer:NO];
     [Window_ setTitle:@"Evans Editor"];
     [Window_ setContentMinSize:NSMakeSize(720.0, 480.0)];
     [Window_ setReleasedWhenClosed:NO];
 
-    EditorView_ = [[EvansEditorView alloc]
-        initWithFrame:[[Window_ contentView] bounds]];
+    EditorView_ = [[EvansEditorView alloc] initWithFrame:[[Window_ contentView] bounds]];
     [EditorView_ setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     [Window_ setContentView:EditorView_];
     [Window_ makeFirstResponder:EditorView_];
@@ -658,8 +637,7 @@ NSString* StringFromUtf8(const std::string& text)
     return YES;
 }
 
-- (BOOL)applicationShouldHandleReopen:(NSApplication*)sender
-                    hasVisibleWindows:(BOOL)hasVisibleWindows
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)sender hasVisibleWindows:(BOOL)hasVisibleWindows
 {
     (void)sender;
     if (!hasVisibleWindows && Window_ != nil)
@@ -679,29 +657,25 @@ NSString* StringFromUtf8(const std::string& text)
 namespace
 {
 
-void InstallApplicationMenu(NSApplication* application)
-{
-    NSMenu* menuBar = [[NSMenu alloc] initWithTitle:@""];
-    NSMenuItem* applicationItem = [[NSMenuItem alloc]
-        initWithTitle:@""
-        action:nil
-        keyEquivalent:@""];
-    [menuBar addItem:applicationItem];
+    void InstallApplicationMenu(NSApplication* application)
+    {
+        NSMenu* menuBar = [[NSMenu alloc] initWithTitle:@""];
+        NSMenuItem* applicationItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+        [menuBar addItem:applicationItem];
 
-    NSMenu* applicationMenu = [[NSMenu alloc] initWithTitle:@"Evans"];
-    NSMenuItem* quitItem = [[NSMenuItem alloc]
-        initWithTitle:@"Quit Evans"
-        action:@selector(terminate:)
-        keyEquivalent:@"q"];
-    [applicationMenu addItem:quitItem];
-    [applicationItem setSubmenu:applicationMenu];
-    [application setMainMenu:menuBar];
+        NSMenu* applicationMenu = [[NSMenu alloc] initWithTitle:@"Evans"];
+        NSMenuItem* quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit Evans"
+                                                          action:@selector(terminate:)
+                                                   keyEquivalent:@"q"];
+        [applicationMenu addItem:quitItem];
+        [applicationItem setSubmenu:applicationMenu];
+        [application setMainMenu:menuBar];
 
-    [quitItem release];
-    [applicationMenu release];
-    [applicationItem release];
-    [menuBar release];
-}
+        [quitItem release];
+        [applicationMenu release];
+        [applicationItem release];
+        [menuBar release];
+    }
 
 } // namespace
 
@@ -712,8 +686,7 @@ int RunMacEditor()
     [application setActivationPolicy:NSApplicationActivationPolicyRegular];
     InstallApplicationMenu(application);
 
-    EvansApplicationDelegate* delegate =
-        [[EvansApplicationDelegate alloc] init];
+    EvansApplicationDelegate* delegate = [[EvansApplicationDelegate alloc] init];
     [application setDelegate:delegate];
     [application run];
     const int exitCode = [delegate exitCode];

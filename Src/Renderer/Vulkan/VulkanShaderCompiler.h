@@ -8,7 +8,11 @@
 
 namespace Evans::Renderer
 {
-    enum class VulkanShaderDomain { Technique = 0, Editor = 2 };
+    enum class VulkanShaderDomain
+    {
+        Technique = 0,
+        Editor = 2
+    };
     struct VulkanShaderProgram
     {
         const char* File;
@@ -20,9 +24,9 @@ namespace Evans::Renderer
     // Source text, stage, options and compiler identity select local bytecode.
     // Changed inputs miss the cache; failed compiles never reuse stale output.
     bool CompileVulkanShaderText(const VulkanShaderProgram& program, const std::string& source,
-        std::vector<std::uint32_t>& words, std::string& error);
-    bool CompileVulkanShader(const VulkanShaderProgram& program,
-        std::vector<std::uint32_t>& words, std::string& error);
+                                 std::vector<std::uint32_t>& words, std::string& error);
+    bool CompileVulkanShader(const VulkanShaderProgram& program, std::vector<std::uint32_t>& words, std::string& error);
     bool CreateVulkanShaderModule(VulkanABI::VkDevice device, VulkanABI::PFN_vkCreateShaderModule create,
-        const VulkanShaderProgram& program, VulkanABI::VkShaderModule& module, std::string& error);
-}
+                                  const VulkanShaderProgram& program, VulkanABI::VkShaderModule& module,
+                                  std::string& error);
+} // namespace Evans::Renderer

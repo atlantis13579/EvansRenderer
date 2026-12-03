@@ -6,15 +6,21 @@ layout(location = 0) out vec2 UV;
 void main()
 {
     const float FullscreenExtent = 3.0;
-    vec2 point = gl_VertexIndex == 0 ? vec2(-1.0) :
-        gl_VertexIndex == 1 ? vec2(FullscreenExtent, -1.0) : vec2(-1.0, FullscreenExtent);
+    vec2 point = gl_VertexIndex == 0   ? vec2(-1.0)
+                 : gl_VertexIndex == 1 ? vec2(FullscreenExtent, -1.0)
+                                       : vec2(-1.0, FullscreenExtent);
     UV = point * 0.5 + 0.5;
     gl_Position = vec4(point, 0.0, 1.0);
 }
 #else
 layout(location = 0) in vec2 UV;
 layout(set = 0, binding = 0, std140) uniform HdrConstants
-{ vec4 InverseSourceExtentBloom; vec4 GradeExposure; uvec4 PassToneMapping; } Hdr;
+{
+    vec4 InverseSourceExtentBloom;
+    vec4 GradeExposure;
+    uvec4 PassToneMapping;
+}
+Hdr;
 layout(set = 0, binding = 2) uniform texture2D SceneImage;
 layout(set = 0, binding = 3) uniform texture2D BloomImage;
 layout(set = 0, binding = 5) uniform sampler LinearSampler;
@@ -38,20 +44,27 @@ void main()
     {
         vec3 bright = vec3(0.0);
         for (int row = 0; row < 2; ++row)
+        {
             for (int column = 0; column < 2; ++column)
-                bright += max(SampleRadiance(UV + (vec2(column, row) - 0.5) *
-                    Hdr.InverseSourceExtentBloom.xy).rgb - Hdr.InverseSourceExtentBloom.z, vec3(0.0));
+            {
+                bright += max(SampleRadiance(UV + (vec2(column, row) - 0.5) * Hdr.InverseSourceExtentBloom.xy).rgb -
+                                  Hdr.InverseSourceExtentBloom.z,
+                              vec3(0.0));
+            }
+        }
         const float FourTapNormalization = 0.25;
         Color = vec4(bright * FourTapNormalization, 1.0);
     }
     else if (Hdr.PassToneMapping.x == HorizontalStage || Hdr.PassToneMapping.x == VerticalStage)
     {
-        vec2 delta = Hdr.PassToneMapping.x == HorizontalStage ?
-            vec2(Hdr.InverseSourceExtentBloom.x, 0.0) : vec2(0.0, Hdr.InverseSourceExtentBloom.y);
+        vec2 delta = Hdr.PassToneMapping.x == HorizontalStage ? vec2(Hdr.InverseSourceExtentBloom.x, 0.0)
+                                                              : vec2(0.0, Hdr.InverseSourceExtentBloom.y);
         vec3 filtered = scene.rgb * Weight[0];
         for (int tap = 1; tap <= FilterRadius; ++tap)
-            filtered += (SampleRadiance(UV - float(tap) * delta).rgb +
-                SampleRadiance(UV + float(tap) * delta).rgb) * Weight[tap];
+        {
+            filtered += (SampleRadiance(UV - float(tap) * delta).rgb + SampleRadiance(UV + float(tap) * delta).rgb) *
+                        Weight[tap];
+        }
         Color = vec4(filtered, 1.0);
     }
     else

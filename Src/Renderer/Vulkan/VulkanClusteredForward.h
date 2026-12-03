@@ -12,13 +12,14 @@ namespace Evans::Renderer
     // AbortFrame requires discarding unsubmitted command buffers first.
     class VulkanClusteredForward
     {
-    public:
+      public:
         VulkanClusteredForward();
         ~VulkanClusteredForward(); // Waits for registered submissions; device stays alive.
         VulkanClusteredForward(const VulkanClusteredForward&) = delete;
         VulkanClusteredForward& operator=(const VulkanClusteredForward&) = delete;
         bool Initialize(VulkanABI::VkDevice device, const VulkanABI::VkPhysicalDeviceMemoryProperties& memory,
-            const VulkanABI::PhysicalDeviceLimitsPrefix& limits, VulkanABI::PFN_vkGetDeviceProcAddr load, std::string& error);
+                        const VulkanABI::PhysicalDeviceLimitsPrefix& limits, VulkanABI::PFN_vkGetDeviceProcAddr load,
+                        std::string& error);
         bool BeginFrame(std::string& error);
         bool AbortFrame(std::string& error);
         bool MarkSubmitted(std::string& error);
@@ -28,13 +29,15 @@ namespace Evans::Renderer
         bool MarkSubmitted(VulkanABI::VkFence completionFence, std::string& error);
         bool Shutdown(std::string& error);
         VulkanABI::VkFence SubmissionFence() const;
-        bool Record(VulkanABI::VkCommandBuffer commands, std::uint32_t width, std::uint32_t height, const Matrix4& camera,
-            const std::vector<ForwardPlusLightBounds>& lights, const ClusteredForwardParameters& parameters, std::string& error);
+        bool Record(VulkanABI::VkCommandBuffer commands, std::uint32_t width, std::uint32_t height,
+                    const Matrix4& camera, const std::vector<ForwardPlusLightBounds>& lights,
+                    const ClusteredForwardParameters& parameters, std::string& error);
         VulkanABI::VkDescriptorBufferInfo Headers() const;
         VulkanABI::VkDescriptorBufferInfo Indices() const;
         ClusteredForwardGrid Grid() const;
-    private:
+
+      private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
     };
-}
+} // namespace Evans::Renderer

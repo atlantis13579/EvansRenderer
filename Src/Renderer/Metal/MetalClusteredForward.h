@@ -16,7 +16,7 @@ namespace Evans::Renderer
     // be reused until the retained command buffer completes successfully.
     class MetalClusteredForward
     {
-    public:
+      public:
         MetalClusteredForward();
         ~MetalClusteredForward(); // Waits for submitted work; discard unsubmitted work first.
         MetalClusteredForward(const MetalClusteredForward&) = delete;
@@ -26,12 +26,14 @@ namespace Evans::Renderer
         bool AbortFrame(std::string& error);
         bool Shutdown(std::string& error);
         bool Record(void* commandBuffer, std::uint32_t width, std::uint32_t height, const Matrix4& camera,
-            const std::vector<ForwardPlusLightBounds>& lights, const ClusteredForwardParameters& parameters, std::string& error);
+                    const std::vector<ForwardPlusLightBounds>& lights, const ClusteredForwardParameters& parameters,
+                    std::string& error);
         void* Headers() const; // Borrowed id<MTLBuffer>, boundary prefix followed by ClusteredForwardHeader records.
         void* Indices() const; // Borrowed id<MTLBuffer>, 32-bit scene-light indices.
         ClusteredForwardGrid Grid() const;
-    private:
+
+      private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
     };
-}
+} // namespace Evans::Renderer

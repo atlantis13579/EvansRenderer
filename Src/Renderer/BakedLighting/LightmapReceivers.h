@@ -5,10 +5,10 @@
 
 namespace Evans::Renderer
 {
-    inline constexpr std::uint32_t LightmapUnsegmented=std::numeric_limits<std::uint32_t>::max();
+    inline constexpr std::uint32_t LightmapUnsegmented = std::numeric_limits<std::uint32_t>::max();
     struct LightmapReceiverSegment
     {
-        std::uint32_t FirstTriangle=0,TriangleCount=0,Tag=LightmapUnsegmented;
+        std::uint32_t FirstTriangle = 0, TriangleCount = 0, Tag = LightmapUnsegmented;
     };
     struct LightmapSourceGeometry
     {
@@ -26,7 +26,7 @@ namespace Evans::Renderer
     {
         std::shared_ptr<const LightmapSourceGeometry> Geometry;
         Matrix4 World;
-        Float4 Color = {1,1,1,1};
+        Float4 Color = {1, 1, 1, 1};
         MaterialData Material;
         bool Visible = true, CastShadow = true;
     };
@@ -38,14 +38,14 @@ namespace Evans::Renderer
         Float2 AtlasUV;
         Float4 Color;
     };
-    static_assert(sizeof(LightmapReceiverVertex) == 44 && offsetof(LightmapReceiverVertex,Color) == 28,
-        "Lightmap receiver native vertex ABI changed");
+    static_assert(sizeof(LightmapReceiverVertex) == 44 && offsetof(LightmapReceiverVertex, Color) == 28,
+                  "Lightmap receiver native vertex ABI changed");
 
     struct LightmapReceiverRange
     {
         std::uint32_t InstanceIndex = 0, LodLevel = 0;
         std::uint32_t FirstVertex = 0, VertexCount = 0;
-        std::uint32_t Tag=LightmapUnsegmented;
+        std::uint32_t Tag = LightmapUnsegmented;
     };
 
     struct LightmapReceivers
@@ -62,6 +62,7 @@ namespace Evans::Renderer
     // can match the main raster pass exactly, including mirrored instances.
     // The snapshots must remain immutable until this operation returns.
     [[nodiscard]] bool BuildLightmapReceivers(const std::vector<LightmapSourceInstance>& instances,
-        const Techniques::Settings& settings, const LightmapAtlasSettings& atlasSettings,
-        LightmapReceivers& output, std::string& error, const std::function<bool()>& cancelled = {});
-}
+                                              const Techniques::Settings& settings,
+                                              const LightmapAtlasSettings& atlasSettings, LightmapReceivers& output,
+                                              std::string& error, const std::function<bool()>& cancelled = {});
+} // namespace Evans::Renderer

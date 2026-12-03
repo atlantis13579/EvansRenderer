@@ -19,11 +19,18 @@ namespace Evans::Renderer
     // the frame's lighting heap. Inputs/uploads/outputs stay owned until completion.
     class DX12ClusteredForward
     {
-        template<class T> using ComPtr = Microsoft::WRL::ComPtr<T>;
-        enum class Phase { Idle, Open, Recorded, Submitted };
+        template <class T> using ComPtr = Microsoft::WRL::ComPtr<T>;
+        enum class Phase
+        {
+            Idle,
+            Open,
+            Recorded,
+            Submitted
+        };
         static constexpr UINT CameraRoot = 0, BoundsRoot = 1, OutputRoot = 2;
         static constexpr UINT HeaderSlot = 0, IndexSlot = 1;
-    public:
+
+      public:
         DX12ClusteredForward() = default;
         ~DX12ClusteredForward(); // Waits for any registered outstanding submission.
         DX12ClusteredForward(const DX12ClusteredForward&) = delete;
@@ -32,18 +39,29 @@ namespace Evans::Renderer
         bool AbortFrame(std::string& error);
         bool MarkSubmitted(ID3D12Fence* fence, std::uint64_t value, std::string& error);
         bool Shutdown(std::string& error);
-        bool Record(ID3D12Device* device, ID3D12GraphicsCommandList* commands, std::uint32_t width, std::uint32_t height, const Matrix4& camera,
-            const std::vector<ForwardPlusLightBounds>& lights, const ClusteredForwardParameters& parameters, std::string& error);
+        bool Record(ID3D12Device* device, ID3D12GraphicsCommandList* commands, std::uint32_t width,
+                    std::uint32_t height, const Matrix4& camera, const std::vector<ForwardPlusLightBounds>& lights,
+                    const ClusteredForwardParameters& parameters, std::string& error);
         // Optional single diagnostic copy; the destinations are retained through
         // submission, and output buffers return to their shader-readable states.
-        bool RecordReadback(ID3D12GraphicsCommandList* commands, ID3D12Resource* headers,
-            ID3D12Resource* indices, std::string& error);
-        ID3D12Resource* Headers() const noexcept { return Ready ? HeaderBuffer.Get() : nullptr; }
-        ID3D12Resource* Indices() const noexcept { return Ready ? IndexBuffer.Get() : nullptr; }
+        bool RecordReadback(ID3D12GraphicsCommandList* commands, ID3D12Resource* headers, ID3D12Resource* indices,
+                            std::string& error);
+        ID3D12Resource* Headers() const noexcept
+        {
+            return Ready ? HeaderBuffer.Get() : nullptr;
+        }
+        ID3D12Resource* Indices() const noexcept
+        {
+            return Ready ? IndexBuffer.Get() : nullptr;
+        }
         D3D12_CPU_DESCRIPTOR_HANDLE HeaderView() const noexcept;
         D3D12_CPU_DESCRIPTOR_HANDLE IndexView() const noexcept;
-        ClusteredForwardGrid Grid() const noexcept { return Ready ? CurrentGrid : ClusteredForwardGrid {}; }
-    private:
+        ClusteredForwardGrid Grid() const noexcept
+        {
+            return Ready ? CurrentGrid : ClusteredForwardGrid{};
+        }
+
+      private:
         bool Completed(std::string& error) const;
         bool Prepare(ID3D12Device* device, const ClusteredForwardGrid& grid, std::string& error);
         D3D12_CPU_DESCRIPTOR_HANDLE Cpu(UINT slot) const noexcept;
@@ -58,11 +76,12 @@ namespace Evans::Renderer
         ComPtr<ID3D12Fence> CompletionFence;
         std::uint64_t CompletionValue = 0;
         D3D12_RESOURCE_STATES HeaderState = D3D12_RESOURCE_STATE_COMMON, IndexState = D3D12_RESOURCE_STATE_COMMON;
-        D3D12_RESOURCE_STATES StartHeaderState = D3D12_RESOURCE_STATE_COMMON, StartIndexState = D3D12_RESOURCE_STATE_COMMON;
+        D3D12_RESOURCE_STATES StartHeaderState = D3D12_RESOURCE_STATE_COMMON,
+                              StartIndexState = D3D12_RESOURCE_STATE_COMMON;
         ClusteredForwardGrid CurrentGrid;
         UINT DescriptorStride = 0, AllocatedClusters = 0, AllocatedIndices = 0;
         Phase Frame = Phase::Idle;
         bool Ready = false;
     };
-}
+} // namespace Evans::Renderer
 #endif

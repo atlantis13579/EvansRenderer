@@ -11,7 +11,10 @@ cbuffer PostConstants : register(b0)
 Texture2D<float4> SceneColor : register(t0);
 SamplerState LinearClamp : register(s0);
 
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint vertexId : SV_VertexID)
 {
     ScreenVertex output;

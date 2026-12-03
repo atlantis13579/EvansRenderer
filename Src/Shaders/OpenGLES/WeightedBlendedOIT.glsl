@@ -10,8 +10,7 @@ precision highp int;
 void main()
 {
     const float Overscan = 3.0;
-    vec2 corner = vec2(gl_VertexID == 1 ? Overscan : -1.0,
-        gl_VertexID == 2 ? Overscan : -1.0);
+    vec2 corner = vec2(gl_VertexID == 1 ? Overscan : -1.0, gl_VertexID == 2 ? Overscan : -1.0);
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
@@ -37,7 +36,10 @@ void main()
     float visibility = texelFetch(Revealage, pixel, 0).r;
 #endif
     ResolvedTransparency = vec4(0.0);
-    if (accumulated.a <= 0.0) return;
+    if (accumulated.a <= 0.0)
+    {
+        return;
+    }
     const float MaximumSceneRadiance = 65504.0; // RGBA16F scene target limit.
     vec3 radiance = clamp(accumulated.rgb / accumulated.a, 0.0, MaximumSceneRadiance);
     ResolvedTransparency = vec4(radiance, 1.0 - clamp(visibility, 0.0, 1.0));

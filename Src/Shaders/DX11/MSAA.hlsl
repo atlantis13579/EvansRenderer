@@ -1,3 +1,5 @@
+Texture2DMS<float4> CoatSheenSamples : register(t9);
+Texture2DMS<float4> AnisotropySamples : register(t10);
 // DX11 multisample resolves. Color uses the API's linear-space hardware resolve.
 // A single representative depth layer feeds screen-space effects: select the
 // nearest covered sample, then fetch material and velocity from that same sample.
@@ -27,7 +29,11 @@ uint NearestSample(int2 pixel, out float depth)
     [loop] for (uint sampleIndex = 1u; sampleIndex < count; ++sampleIndex)
     {
         float candidate = SampleDepth.Load(pixel, sampleIndex);
-        if (candidate < depth) { depth = candidate; nearest = sampleIndex; }
+        if (candidate < depth)
+        {
+            depth = candidate;
+            nearest = sampleIndex;
+        }
     }
     return nearest;
 }
@@ -46,6 +52,8 @@ struct MaterialOutput
     float4 Specular : SV_TARGET2;
     float4 Ambient : SV_TARGET3;
     float4 Emission : SV_TARGET4;
+    float4 LobeCoatSheen : SV_TARGET5;
+    float4 LobeAnisotropy : SV_TARGET6;
     float Depth : SV_Depth;
 };
 MaterialOutput PSMaterial(float4 position : SV_POSITION)
@@ -58,6 +66,8 @@ MaterialOutput PSMaterial(float4 position : SV_POSITION)
     output.Specular = SpecularShininess.Load(pixel, nearest);
     output.Ambient = AmbientMetallic.Load(pixel, nearest);
     output.Emission = EmissionColor.Load(pixel, nearest);
+    output.LobeCoatSheen = CoatSheenSamples.Load(pixel, nearest);
+    output.LobeAnisotropy = AnisotropySamples.Load(pixel, nearest);
     return output;
 }
 

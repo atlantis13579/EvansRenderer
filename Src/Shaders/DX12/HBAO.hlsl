@@ -38,7 +38,10 @@ static const float BackgroundDepth = 1.0f;
 static const float2 NoiseDirection = float2(0.06711056f, 0.00583715f);
 static const float NoiseMultiplier = 52.9829189f;
 
-struct FullscreenVertex { float4 Position : SV_POSITION; };
+struct FullscreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 FullscreenVertex VSMain(uint id : SV_VertexID)
 {
     float2 uv = float2((id << 1u) & 2u, id & 2u);
@@ -50,10 +53,13 @@ FullscreenVertex VSMain(uint id : SV_VertexID)
 bool WorldFromPixel(float2 texel, float depth, out float3 world)
 {
     float2 uv = (texel + PixelCenter) * InverseExtentRadiusAngle.xy;
-    float4 homogeneous = mul(InverseCameraViewProjection,
-        float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), depth, 1.0f));
+    float4 homogeneous =
+        mul(InverseCameraViewProjection, float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), depth, 1.0f));
     world = 0.0f;
-    if (abs(homogeneous.w) < MinimumHomogeneousW) return false;
+    if (abs(homogeneous.w) < MinimumHomogeneousW)
+    {
+        return false;
+    }
     world = homogeneous.xyz / homogeneous.w;
     return all(isfinite(world));
 }
@@ -64,7 +70,10 @@ bool OpaqueSurface(int2 texel, out float3 position, out float3 normal)
     float depth = DepthImage.Load(int3(texel, 0));
     float normalLengthSquared = dot(encoded.xyz, encoded.xyz);
     position = normal = 0.0f;
-    if (encoded.w < 0.0f || depth >= BackgroundDepth || normalLengthSquared <= MinimumSquaredVectorLength) return false;
+    if (encoded.w < 0.0f || depth >= BackgroundDepth || normalLengthSquared <= MinimumSquaredVectorLength)
+    {
+        return false;
+    }
     normal = encoded.xyz * rsqrt(normalLengthSquared);
     return WorldFromPixel(float2(texel), depth, position);
 }
@@ -82,40 +91,70 @@ float EstimateHorizons(int2 texel, int2 dimensions, float3 origin, float3 normal
         float azimuth = angleOffset + 2.0f * Pi * float(azimuthIndex) / AzimuthCount;
         float3 offsetWorld;
         float2 directionPixel = float2(cos(azimuth), sin(azimuth));
-        if (!WorldFromPixel(float2(texel) + directionPixel, originDepth, offsetWorld)) continue;
+        if (!WorldFromPixel(float2(texel) + directionPixel, originDepth, offsetWorld))
+        {
+            continue;
+        }
         float3 diskDirection = offsetWorld - origin;
         diskDirection -= eyeAxis * dot(diskDirection, eyeAxis);
         float diskLengthSquared = dot(diskDirection, diskDirection);
-        if (diskLengthSquared <= MinimumSquaredVectorLength) continue;
+        if (diskLengthSquared <= MinimumSquaredVectorLength)
+        {
+            continue;
+        }
         diskDirection *= rsqrt(diskLengthSquared);
 
         float4 radiusClip = mul(CameraViewProjection, float4(origin + radius * diskDirection, 1.0f));
-        if (!all(isfinite(radiusClip)) || radiusClip.w <= MinimumHomogeneousW) continue;
+        if (!all(isfinite(radiusClip)) || radiusClip.w <= MinimumHomogeneousW)
+        {
+            continue;
+        }
         float2 radiusUV = radiusClip.xy / radiusClip.w * float2(0.5f, -0.5f) + 0.5f;
         float2 projectedRadius = radiusUV * float2(dimensions) - float2(texel) - PixelCenter;
-        if (!all(isfinite(projectedRadius))) continue;
+        if (!all(isfinite(projectedRadius)))
+        {
+            continue;
+        }
         float highestBand = 0.0f;
         int2 lastTexel = texel;
         [loop] for (int radialStep = 1; radialStep <= RadialStepCount; ++radialStep)
         {
             float radialFraction = float(radialStep) / RadialStepCount;
             float2 coordinate = floor(float2(texel) + projectedRadius * radialFraction + PixelCenter);
-            if (any(coordinate < 0.0f) || any(coordinate >= float2(dimensions))) continue;
+            if (any(coordinate < 0.0f) || any(coordinate >= float2(dimensions)))
+            {
+                continue;
+            }
             int2 snapped = int2(coordinate);
-            if (all(snapped == lastTexel)) continue;
+            if (all(snapped == lastTexel))
+            {
+                continue;
+            }
             lastTexel = snapped;
-            if (all(snapped == texel)) continue;
+            if (all(snapped == texel))
+            {
+                continue;
+            }
             float depth = DepthImage.Load(int3(snapped, 0));
             float3 neighborWorld;
-            if (depth >= BackgroundDepth || !WorldFromPixel(float2(snapped), depth, neighborWorld)) continue;
+            if (depth >= BackgroundDepth || !WorldFromPixel(float2(snapped), depth, neighborWorld))
+            {
+                continue;
+            }
 
             float3 delta = neighborWorld - origin;
             float squaredDistance = dot(delta, delta);
-            if (squaredDistance <= MinimumSquaredVectorLength || squaredDistance >= radiusSquared) continue;
+            if (squaredDistance <= MinimumSquaredVectorLength || squaredDistance >= radiusSquared)
+            {
+                continue;
+            }
             float alongEyeAxis = dot(delta, eyeAxis);
             float3 actualAzimuth = delta - eyeAxis * alongEyeAxis;
             float azimuthLengthSquared = dot(actualAzimuth, actualAzimuth);
-            if (azimuthLengthSquared <= MinimumSquaredVectorLength) continue;
+            if (azimuthLengthSquared <= MinimumSquaredVectorLength)
+            {
+                continue;
+            }
             actualAzimuth *= rsqrt(azimuthLengthSquared);
             float horizonSine = alongEyeAxis * rsqrt(squaredDistance);
             float tangentAngle = atan2(-dot(normal, actualAzimuth), max(dot(normal, eyeAxis), MinimumTangentCosine));
@@ -142,9 +181,13 @@ float FilterVisibility(int2 texel, int2 dimensions, float3 origin, float3 normal
     {
         int2 neighbor = clamp(texel + axis * offset, int2(0, 0), dimensions - 1);
         float3 position, neighborNormal;
-        if (!OpaqueSurface(neighbor, position, neighborNormal)) continue;
+        if (!OpaqueSurface(neighbor, position, neighborNormal))
+        {
+            continue;
+        }
         float depthDelta = dot(position - origin, CameraForwardStrength.xyz);
-        float spatialWeight = exp(-float(offset * offset) / (2.0f * SpatialStandardDeviation * SpatialStandardDeviation));
+        float spatialWeight =
+            exp(-float(offset * offset) / (2.0f * SpatialStandardDeviation * SpatialStandardDeviation));
         float depthWeight = exp(-depthDelta * depthDelta / (2.0f * depthSigma * depthSigma));
         float weight = spatialWeight * depthWeight * pow(saturate(dot(normal, neighborNormal)), NormalSimilarityPower);
         numerator += weight * VisibilityImage.Load(int3(neighbor, 0)).r;
@@ -158,7 +201,8 @@ float4 PSMain(FullscreenVertex fragment) : SV_TARGET
     // Avoid arithmetic drift in an exact zero-strength four-pass identity.
     if (CameraForwardStrength.w <= 0.0f)
     {
-        bool visibilityStage = StageOptions.x == EstimateVisibility || StageOptions.x == FilterHorizontal || StageOptions.x == FilterVertical;
+        bool visibilityStage = StageOptions.x == EstimateVisibility || StageOptions.x == FilterHorizontal ||
+                               StageOptions.x == FilterVertical;
         return float4(visibilityStage ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
     }
     int2 texel = int2(fragment.Position.xy);
@@ -167,10 +211,17 @@ float4 PSMain(FullscreenVertex fragment) : SV_TARGET
     float3 origin, normal;
     bool valid = OpaqueSurface(texel, origin, normal);
     if (StageOptions.x == EstimateVisibility)
+    {
         return float4(valid ? EstimateHorizons(texel, int2(width, height), origin, normal) : 1.0f, 0.0f, 0.0f, 0.0f);
+    }
     if (StageOptions.x == FilterHorizontal || StageOptions.x == FilterVertical)
+    {
         return float4(valid ? FilterVisibility(texel, int2(width, height), origin, normal) : 1.0f, 0.0f, 0.0f, 0.0f);
-    if (!valid) return 0.0f;
+    }
+    if (!valid)
+    {
+        return 0.0f;
+    }
     float visibility = saturate(VisibilityImage.Load(int3(texel, 0)).r);
     return float4(AmbientImage.Load(int3(texel, 0)).rgb * (1.0f - visibility), 0.0f);
 }

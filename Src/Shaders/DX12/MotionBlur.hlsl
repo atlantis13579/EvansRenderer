@@ -37,7 +37,10 @@ static const float UncoveredDistance = 1.0e20f;
 static const float RelativeDepthTolerance = 0.02f;
 static const float AbsoluteDepthTolerance = 1.0e-4f;
 
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint vertexId : SV_VertexID)
 {
     ScreenVertex result;
@@ -48,19 +51,31 @@ ScreenVertex VSMain(uint vertexId : SV_VertexID)
 float2 ShutterTravel(int2 pixel)
 {
     float4 sample = Displacement.Load(int3(pixel, 0));
-    if (sample.w <= 0 || ExtentExposureRadius.z <= 0) return 0;
+    if (sample.w <= 0 || ExtentExposureRadius.z <= 0)
+    {
+        return 0;
+    }
     float2 halfTravel = sample.xy * ExtentExposureRadius.z;
     float distance = length(halfTravel);
-    if (distance > ExtentExposureRadius.w) halfTravel *= ExtentExposureRadius.w / distance;
+    if (distance > ExtentExposureRadius.w)
+    {
+        halfTravel *= ExtentExposureRadius.w / distance;
+    }
     return halfTravel;
 }
 float EyeDistance(int2 pixel)
 {
     float depth = VisibleDepth.Load(int3(pixel, 0));
-    if (depth >= FarDepth) return UncoveredDistance;
+    if (depth >= FarDepth)
+    {
+        return UncoveredDistance;
+    }
     float2 uv = (float2(pixel) + PixelHalfWidth) / ExtentExposureRadius.xy;
     float4 position = mul(ClipToWorld, float4(uv.x * 2 - 1, 1 - uv.y * 2, depth, 1));
-    if (abs(position.w) <= HomogeneousEpsilon) return UncoveredDistance;
+    if (abs(position.w) <= HomogeneousEpsilon)
+    {
+        return UncoveredDistance;
+    }
     return max(dot(OpticalDepthPlane, float4(position.xyz / position.w, 1)), 0);
 }
 float InFront(float candidate, float reference)
@@ -71,14 +86,17 @@ float InFront(float candidate, float reference)
 float LineCoverage(float2 offset, float2 travel)
 {
     float radius = length(travel);
-    if (radius <= MinimumBlurRadius) return 0;
+    if (radius <= MinimumBlurRadius)
+    {
+        return 0;
+    }
     float2 direction = travel / radius;
     float parallelDistance = abs(dot(offset, direction));
     float perpendicularDistance = abs(offset.x * direction.y - offset.y * direction.x);
     // Tent coverage across the line prevents crossing motion from contributing
     // outside its own swept pixel. Along the line the shutter is a box interval.
-    return saturate(radius + PixelHalfWidth - parallelDistance) *
-        saturate(PixelWidth - perpendicularDistance) / max(2 * radius, PixelWidth);
+    return saturate(radius + PixelHalfWidth - parallelDistance) * saturate(PixelWidth - perpendicularDistance) /
+           max(2 * radius, PixelWidth);
 }
 float4 PSMain(ScreenVertex vertex) : SV_TARGET
 {
@@ -88,12 +106,20 @@ float4 PSMain(ScreenVertex vertex) : SV_TARGET
     {
         float2 maximumTravel = 0;
         for (int row = 0; row < TileExtent; ++row)
-        for (int column = 0; column < TileExtent; ++column)
         {
-            int2 source = pixel * TileExtent + int2(column, row);
-            if (any(source >= dimensions)) continue;
-            float2 candidate = ShutterTravel(source);
-            if (dot(candidate, candidate) > dot(maximumTravel, maximumTravel)) maximumTravel = candidate;
+            for (int column = 0; column < TileExtent; ++column)
+            {
+                int2 source = pixel * TileExtent + int2(column, row);
+                if (any(source >= dimensions))
+                {
+                    continue;
+                }
+                float2 candidate = ShutterTravel(source);
+                if (dot(candidate, candidate) > dot(maximumTravel, maximumTravel))
+                {
+                    maximumTravel = candidate;
+                }
+            }
         }
         return float4(maximumTravel, 0, 0);
     }
@@ -102,19 +128,30 @@ float4 PSMain(ScreenVertex vertex) : SV_TARGET
         int2 tileCount = (dimensions + TileExtent - 1) / TileExtent;
         float2 maximumTravel = 0;
         for (int row = -AdjacentTileRadius; row <= AdjacentTileRadius; ++row)
-        for (int column = -AdjacentTileRadius; column <= AdjacentTileRadius; ++column)
         {
-            int2 source = clamp(pixel + int2(column, row), int2(0, 0), tileCount - 1);
-            float2 candidate = LocalMaximumOrDiffuse.Load(int3(source, 0)).xy;
-            if (dot(candidate, candidate) > dot(maximumTravel, maximumTravel)) maximumTravel = candidate;
+            for (int column = -AdjacentTileRadius; column <= AdjacentTileRadius; ++column)
+            {
+                int2 source = clamp(pixel + int2(column, row), int2(0, 0), tileCount - 1);
+                float2 candidate = LocalMaximumOrDiffuse.Load(int3(source, 0)).xy;
+                if (dot(candidate, candidate) > dot(maximumTravel, maximumTravel))
+                {
+                    maximumTravel = candidate;
+                }
+            }
         }
         return float4(maximumTravel, 0, 0);
     }
     float4 original = Radiance.Load(int3(pixel, 0));
-    if (StageFlags.x == CopyResultStage) return original;
+    if (StageFlags.x == CopyResultStage)
+    {
+        return original;
+    }
     float2 axis = LocalMaximumOrDiffuse.Load(int3(pixel / TileExtent, 0)).xy;
     float support = length(axis);
-    if (support <= MinimumBlurRadius) return original;
+    if (support <= MinimumBlurRadius)
+    {
+        return original;
+    }
     float2 ownTravel = ShutterTravel(pixel);
     float ownDepth = EyeDistance(pixel);
     int steps = min((SampleLimit - 1) / 2, max(1, int(ceil(support))));
@@ -123,13 +160,19 @@ float4 PSMain(ScreenVertex vertex) : SV_TARGET
     float3 sumColor = original.rgb * sumWeight;
     for (int step = -steps; step <= steps; ++step)
     {
-        if (step == 0) continue;
+        if (step == 0)
+        {
+            continue;
+        }
         int2 source = int2(round(float2(pixel) + axis * (float(step) / float(steps))));
-        if (any(source < 0) || any(source >= dimensions) || all(source == pixel)) continue;
+        if (any(source < 0) || any(source >= dimensions) || all(source == pixel))
+        {
+            continue;
+        }
         float2 delta = float2(source - pixel);
         float sourceDepth = EyeDistance(source);
         float weight = sampleWidth * (InFront(sourceDepth, ownDepth) * LineCoverage(-delta, ShutterTravel(source)) +
-            InFront(ownDepth, sourceDepth) * LineCoverage(delta, ownTravel));
+                                      InFront(ownDepth, sourceDepth) * LineCoverage(delta, ownTravel));
         sumColor += Radiance.Load(int3(source, 0)).rgb * weight;
         sumWeight += weight;
     }

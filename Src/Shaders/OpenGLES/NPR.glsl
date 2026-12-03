@@ -23,15 +23,15 @@ vec3 encodeDisplay(vec3 linear)
 {
     const float LinearThreshold = 0.0031308, LinearScale = 12.92;
     const float PowerScale = 1.055, PowerOffset = 0.055, PowerExponent = 2.4;
-    return mix(PowerScale * pow(clamp(linear, 0.0, 1.0), vec3(1.0 / PowerExponent)) - PowerOffset,
-        linear * LinearScale, lessThanEqual(linear, vec3(LinearThreshold)));
+    return mix(PowerScale * pow(clamp(linear, 0.0, 1.0), vec3(1.0 / PowerExponent)) - PowerOffset, linear * LinearScale,
+               lessThanEqual(linear, vec3(LinearThreshold)));
 }
 vec3 decodeDisplay(vec3 display)
 {
     const float DisplayThreshold = 0.04045, LinearScale = 12.92;
     const float PowerScale = 1.055, PowerOffset = 0.055, PowerExponent = 2.4;
-    return mix(pow((display + PowerOffset) / PowerScale, vec3(PowerExponent)),
-        display / LinearScale, lessThanEqual(display, vec3(DisplayThreshold)));
+    return mix(pow((display + PowerOffset) / PowerScale, vec3(PowerExponent)), display / LinearScale,
+               lessThanEqual(display, vec3(DisplayThreshold)));
 }
 float contourAt(ivec2 center)
 {
@@ -43,6 +43,7 @@ float contourAt(ivec2 center)
     ivec2 lastPixel = textureSize(SceneColor, 0) - 1;
     vec2 weighted = vec2(0), normalization = vec2(0);
     for (int row = -radius; row <= radius; ++row)
+    {
         for (int column = -radius; column <= radius; ++column)
         {
             ivec2 donor = clamp(center + ivec2(column, row), ivec2(0), lastPixel);
@@ -51,6 +52,7 @@ float contourAt(ivec2 center)
             weighted += weights * luma;
             normalization += weights;
         }
+    }
     vec2 filtered = weighted / normalization;
     float difference = filtered.x - NprEdge.y * filtered.y;
     float e = exp(2.0 * min(0.0, NprEdge.w * (difference - NprEdge.z)));
@@ -77,7 +79,7 @@ void main()
     vec3 masks = smoothstep(thresholds - ToneFade, thresholds + ToneFade, vec3(1.0 - dot(display, LumaWeights)));
     vec2 normal = NprHatch.zw;
     vec3 coverage = vec3(hatchAt(imagePixel, normal), hatchAt(imagePixel, vec2(-normal.y, normal.x)),
-        hatchAt(imagePixel, vec2(normal.x - normal.y, normal.x + normal.y) * DiagonalUnitScale));
+                         hatchAt(imagePixel, vec2(normal.x - normal.y, normal.x + normal.y) * DiagonalUnitScale));
     vec3 transmission = 1.0 - coverage * masks * NprStyle.y;
     float edge = NprStyle.x > 0.0 ? contourAt(pixel) : 1.0;
     float intervals = NprTone.x - 1.0;

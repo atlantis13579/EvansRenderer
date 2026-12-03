@@ -11,19 +11,21 @@ struct PostConstants
     float4 NprHatch;
     float4 NprTone;
 };
-struct ScreenVertex { float4 Position [[position]]; };
+struct ScreenVertex
+{
+    float4 Position [[position]];
+};
 vertex ScreenVertex PostVertexMain(uint id [[vertex_id]])
 {
-    float2 corner = id == 0 ? float2(-1.0, -1.0) :
-        id == 1 ? float2(3.0, -1.0) : float2(-1.0, 3.0);
+    float2 corner = id == 0 ? float2(-1.0, -1.0) : id == 1 ? float2(3.0, -1.0) : float2(-1.0, 3.0);
     return {float4(corner, 0.0, 1.0)};
 }
 float3 at(texture2d<float> scene, int2 pixel, int2 extent)
 {
     return scene.read(uint2(clamp(pixel, int2(0), extent - 1))).rgb;
 }
-fragment float4 PostFragmentMain(ScreenVertex input [[stage_in]],
-    constant PostConstants& parameters [[buffer(0)]], texture2d<float> scene [[texture(0)]])
+fragment float4 PostFragmentMain(ScreenVertex input [[stage_in]], constant PostConstants& parameters [[buffer(0)]],
+                                 texture2d<float> scene [[texture(0)]])
 {
     int2 extent = int2(scene.get_width(), scene.get_height());
     int2 pixel = int2(input.Position.xy);

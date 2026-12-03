@@ -5,7 +5,7 @@
 #include <string>
 namespace Evans::Renderer
 {
-    bool CompileCachedDXIL(DxcCreateInstanceProc create,const DxcBuffer& source,
-        const wchar_t** arguments,UINT32 count,IDxcBlob** output,std::string& error);
+    bool CompileCachedDXIL(DxcCreateInstanceProc create, const DxcBuffer& source, const wchar_t** arguments,
+                           UINT32 count, IDxcBlob** output, std::string& error);
 }
 #endif

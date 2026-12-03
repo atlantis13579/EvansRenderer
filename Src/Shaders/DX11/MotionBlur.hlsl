@@ -37,7 +37,10 @@ static const float MinimumDepthSoftness = 1.0e-4f;
 static const float BackgroundDistance = 1.0e20f;
 static const float ClearDepth = 1.0f;
 
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint index : SV_VertexID)
 {
     float2 corner = float2((index << 1u) & 2u, index & 2u);
@@ -48,7 +51,10 @@ ScreenVertex VSMain(uint index : SV_VertexID)
 float2 HalfMotion(int2 pixel)
 {
     float4 motion = MotionVectors.Load(int3(pixel, 0));
-    if (motion.w <= 0.0f || ViewportExposure.z <= 0.0f) return 0.0f;
+    if (motion.w <= 0.0f || ViewportExposure.z <= 0.0f)
+    {
+        return 0.0f;
+    }
     float2 value = motion.xy * ViewportExposure.z;
     float radius = length(value);
     return radius > ViewportExposure.w ? value * (ViewportExposure.w / radius) : value;
@@ -56,10 +62,16 @@ float2 HalfMotion(int2 pixel)
 float LinearDepth(int2 pixel)
 {
     float depth = OpaqueDepth.Load(int3(pixel, 0));
-    if (depth >= ClearDepth) return BackgroundDistance;
+    if (depth >= ClearDepth)
+    {
+        return BackgroundDistance;
+    }
     float2 uv = (float2(pixel) + PixelCenter) / ViewportExposure.xy;
     float4 world = mul(InverseViewProjection, float4(uv * float2(2, -2) + float2(-1, 1), depth, 1));
-    if (abs(world.w) <= ClipWEpsilon) return BackgroundDistance;
+    if (abs(world.w) <= ClipWEpsilon)
+    {
+        return BackgroundDistance;
+    }
     return max(dot(DepthPlane, float4(world.xyz / world.w, 1)), 0.0f);
 }
 float SoftForeground(float nearDepth, float farDepth)
@@ -70,7 +82,10 @@ float SoftForeground(float nearDepth, float farDepth)
 float Footprint(float2 offset, float2 halfMotion)
 {
     float radius = length(halfMotion);
-    if (radius <= SharpRadius) return 0.0f;
+    if (radius <= SharpRadius)
+    {
+        return 0.0f;
+    }
     float2 axis = halfMotion / radius;
     float along = abs(dot(offset, axis));
     float across = abs(offset.x * axis.y - offset.y * axis.x);
@@ -88,12 +103,20 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
         float2 longest = 0.0f;
         int2 origin = pixel * TileSize;
         for (int y = 0; y < TileSize; ++y)
-        for (int x = 0; x < TileSize; ++x)
         {
-            int2 location = origin + int2(x, y);
-            if (any(location >= extent)) continue;
-            float2 candidate = HalfMotion(location);
-            if (dot(candidate, candidate) > dot(longest, longest)) longest = candidate;
+            for (int x = 0; x < TileSize; ++x)
+            {
+                int2 location = origin + int2(x, y);
+                if (any(location >= extent))
+                {
+                    continue;
+                }
+                float2 candidate = HalfMotion(location);
+                if (dot(candidate, candidate) > dot(longest, longest))
+                {
+                    longest = candidate;
+                }
+            }
         }
         return float4(longest, 0, 0);
     }
@@ -102,19 +125,30 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
         int2 tiles = (extent + TileSize - 1) / TileSize;
         float2 longest = 0.0f;
         for (int y = -NeighborRadius; y <= NeighborRadius; ++y)
-        for (int x = -NeighborRadius; x <= NeighborRadius; ++x)
         {
-            int2 tile = clamp(pixel + int2(x, y), int2(0, 0), tiles - 1);
-            float2 candidate = Auxiliary.Load(int3(tile, 0)).xy;
-            if (dot(candidate, candidate) > dot(longest, longest)) longest = candidate;
+            for (int x = -NeighborRadius; x <= NeighborRadius; ++x)
+            {
+                int2 tile = clamp(pixel + int2(x, y), int2(0, 0), tiles - 1);
+                float2 candidate = Auxiliary.Load(int3(tile, 0)).xy;
+                if (dot(candidate, candidate) > dot(longest, longest))
+                {
+                    longest = candidate;
+                }
+            }
         }
         return float4(longest, 0, 0);
     }
     float4 center = SourceColor.Load(int3(pixel, 0));
-    if (Options.x == CompositePass) return center;
+    if (Options.x == CompositePass)
+    {
+        return center;
+    }
     float2 dominant = Auxiliary.Load(int3(pixel / TileSize, 0)).xy;
     float radius = length(dominant);
-    if (radius <= SharpRadius) return center;
+    if (radius <= SharpRadius)
+    {
+        return center;
+    }
     float2 centerMotion = HalfMotion(pixel);
     float centerDepth = LinearDepth(pixel);
     // An odd sample count retains the exact center and bounds sample spacing.
@@ -124,15 +158,20 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
     float3 radiance = center.rgb * totalWeight;
     for (int tap = -halfSamples; tap <= halfSamples; ++tap)
     {
-        if (tap == 0) continue;
+        if (tap == 0)
+        {
+            continue;
+        }
         int2 source = int2(round(float2(pixel) + dominant * (float(tap) / float(halfSamples))));
-        if (any(source < 0) || any(source >= extent) || all(source == pixel)) continue;
+        if (any(source < 0) || any(source >= extent) || all(source == pixel))
+        {
+            continue;
+        }
         float2 offset = float2(source - pixel);
         float2 sourceMotion = HalfMotion(source);
         float sourceDepth = LinearDepth(source);
-        float weight = spacing * (
-            SoftForeground(sourceDepth, centerDepth) * Footprint(-offset, sourceMotion) +
-            SoftForeground(centerDepth, sourceDepth) * Footprint(offset, centerMotion));
+        float weight = spacing * (SoftForeground(sourceDepth, centerDepth) * Footprint(-offset, sourceMotion) +
+                                  SoftForeground(centerDepth, sourceDepth) * Footprint(offset, centerMotion));
         radiance += SourceColor.Load(int3(source, 0)).rgb * weight;
         totalWeight += weight;
     }

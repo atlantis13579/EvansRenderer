@@ -11,8 +11,9 @@ precision highp int;
 void main()
 {
     const float FullscreenReach = 3.0;
-    vec2 location = gl_VertexID == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexID == 1 ? vec2(FullscreenReach, -1.0) : vec2(-1.0, FullscreenReach);
+    vec2 location = gl_VertexID == 0   ? vec2(-1.0, -1.0)
+                    : gl_VertexID == 1 ? vec2(FullscreenReach, -1.0)
+                                       : vec2(-1.0, FullscreenReach);
     gl_Position = vec4(location, 0.0, 1.0);
 }
 #else
@@ -64,7 +65,10 @@ vec4 IntegrateCell(ivec2 atlasPixel)
 }
 vec4 SampleBoundary(vec2 imageUV, uint endpoint)
 {
-    if (endpoint == 0u) return VacuumTransport;
+    if (endpoint == 0u)
+    {
+        return VacuumTransport;
+    }
     vec2 inset = MidpointOffset / FogViewGrid.zw;
     vec2 boundedUV = clamp(imageUV, inset, 1.0 - inset);
     vec2 atlasUV = vec2((float(endpoint - 1u) + boundedUV.x) / float(FogControl.y), boundedUV.y);

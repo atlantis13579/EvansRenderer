@@ -17,7 +17,8 @@ layout(set = 0, binding = 0, std140, row_major) uniform OcclusionConstants
     vec4 ViewportRadiusBias;
     vec4 ForwardIntensity;
     uvec4 Options;
-} Occlusion;
+}
+Occlusion;
 layout(set = 0, binding = 1) uniform texture2D OpaqueDepth;
 layout(set = 0, binding = 2) uniform texture2D NormalRoughness;
 layout(set = 0, binding = 3) uniform texture2D AmbientMetallic;
@@ -71,7 +72,10 @@ bool PositionAt(ivec2 pixel, float depth, out vec3 position)
     vec2 cameraNdc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     vec4 world = Occlusion.InverseViewProjection * vec4(cameraNdc, depth, 1.0);
     position = vec3(0.0);
-    if (abs(world.w) < HomogeneousEpsilon) return false;
+    if (abs(world.w) < HomogeneousEpsilon)
+    {
+        return false;
+    }
     position = world.xyz / world.w;
     return true;
 }
@@ -93,22 +97,36 @@ float HemisphereVisibility(ivec2 pixel, vec3 position, vec3 normal)
         float diskRadius = sqrt(xi);
         vec3 local = vec3(cos(angle) * diskRadius, sin(angle) * diskRadius, sqrt(1.0 - xi));
         float radialFraction = mix(MinimumRadialFraction, 1.0, xi * xi);
-        vec3 samplePosition = position + radius * radialFraction *
-            (tangent * local.x + bitangent * local.y + normal * local.z);
+        vec3 samplePosition =
+            position + radius * radialFraction * (tangent * local.x + bitangent * local.y + normal * local.z);
         vec4 projected = Occlusion.ViewProjection * vec4(samplePosition, 1.0);
-        if (projected.w <= HomogeneousEpsilon) continue;
+        if (projected.w <= HomogeneousEpsilon)
+        {
+            continue;
+        }
         vec3 ndc = projected.xyz / projected.w;
         vec2 uv = vec2(ndc.x * PixelCenter + PixelCenter, PixelCenter - ndc.y * PixelCenter);
-        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0))) || ndc.z < 0.0 || ndc.z > ClearDepth) continue;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0))) || ndc.z < 0.0 || ndc.z > ClearDepth)
+        {
+            continue;
+        }
         ivec2 neighbor = ivec2(uv * vec2(extent));
         float depth = DepthAt(neighbor);
-        if (depth >= ClearDepth) continue;
+        if (depth >= ClearDepth)
+        {
+            continue;
+        }
         vec3 scenePosition;
-        if (!PositionAt(neighbor, depth, scenePosition)) continue;
+        if (!PositionAt(neighbor, depth, scenePosition))
+        {
+            continue;
+        }
         float distanceToCenter = length(scenePosition - position);
         bool nearerThanSample = dot(samplePosition - scenePosition, Occlusion.ForwardIntensity.xyz) > bias;
         if (nearerThanSample && distanceToCenter < radius)
+        {
             blocked += 1.0 - smoothstep(RangeFadeStart * radius, radius, distanceToCenter);
+        }
     }
     return clamp(1.0 - Occlusion.ForwardIntensity.w * blocked / float(HemisphereSamples), 0.0, 1.0);
 }
@@ -124,9 +142,15 @@ float FilterVisibility(ivec2 pixel, vec3 position, vec3 normal)
         ivec2 neighbor = clamp(pixel + axis * offset, ivec2(0), extent - 1);
         float depth = DepthAt(neighbor);
         vec4 neighborNormal = NormalAt(neighbor);
-        if (!HasLitSurface(depth, neighborNormal)) continue;
+        if (!HasLitSurface(depth, neighborNormal))
+        {
+            continue;
+        }
         vec3 neighborPosition;
-        if (!PositionAt(neighbor, depth, neighborPosition)) continue;
+        if (!PositionAt(neighbor, depth, neighborPosition))
+        {
+            continue;
+        }
         float viewDistance = dot(neighborPosition - position, Occlusion.ForwardIntensity.xyz);
         float spatialDistance = float(offset) / SpatialSigma;
         float normalizedDepth = viewDistance / depthSigma;
@@ -153,7 +177,8 @@ void main()
     bool lit = HasLitSurface(depth, normal) && PositionAt(pixel, depth, position);
     if (Occlusion.Options.x == CompositePass)
     {
-        float visibility = lit ? clamp(texelFetch(sampler2D(PreviousVisibility, PointSampler), pixel, 0).r, 0.0, 1.0) : 1.0;
+        float visibility =
+            lit ? clamp(texelFetch(sampler2D(PreviousVisibility, PointSampler), pixel, 0).r, 0.0, 1.0) : 1.0;
         vec3 ambient = texelFetch(sampler2D(AmbientMetallic, PointSampler), pixel, 0).rgb;
         // Reverse-subtract RGB blending removes only lost ambient. The target
         // is loaded, never sampled, and its alpha write mask is disabled.
@@ -164,8 +189,8 @@ void main()
     if (lit)
     {
         vec3 direction = UnitDirection(normal.xyz);
-        visibility = Occlusion.Options.x == HemispherePass
-            ? HemisphereVisibility(pixel, position, direction) : FilterVisibility(pixel, position, direction);
+        visibility = Occlusion.Options.x == HemispherePass ? HemisphereVisibility(pixel, position, direction)
+                                                           : FilterVisibility(pixel, position, direction);
     }
     OutValue = vec4(visibility, visibility, visibility, 1.0);
 }

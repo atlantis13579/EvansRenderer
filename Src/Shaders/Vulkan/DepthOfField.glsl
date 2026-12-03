@@ -22,7 +22,8 @@ layout(set = 0, binding = 0, std140) uniform DepthOfFieldConstants
     vec4 ViewportRadius;
     vec4 CoCScaleBias;
     uvec4 Options;
-} Lens;
+}
+Lens;
 layout(set = 0, binding = 1) uniform texture2D SourceColor;
 layout(set = 0, binding = 2) uniform texture2D SceneDepth;
 layout(set = 0, binding = 5) uniform sampler PointSampler;
@@ -41,8 +42,7 @@ const float MaximumHalfFloatRadiance = 65504.0;
 float CircleOfConfusion(ivec2 pixel)
 {
     float depth = texelFetch(sampler2D(SceneDepth, PointSampler), pixel, 0).r;
-    float radius = depth >= ClearDepth ? Lens.CoCScaleBias.z :
-        depth * Lens.CoCScaleBias.x + Lens.CoCScaleBias.y;
+    float radius = depth >= ClearDepth ? Lens.CoCScaleBias.z : depth * Lens.CoCScaleBias.x + Lens.CoCScaleBias.y;
     return clamp(radius, -Lens.ViewportRadius.z, Lens.ViewportRadius.z);
 }
 float DiskWeight(float radius, float distance)
@@ -61,8 +61,8 @@ void main()
     vec4 center = texelFetch(sampler2D(SourceColor, PointSampler), pixel, 0);
     // The second stage copies RGB into a loaded scene attachment with alpha
     // writes disabled. Orthographic/pinhole cameras and zero radius are identities.
-    if (Lens.Options.x == CompositePass || Lens.ViewportRadius.z <= 0.0 ||
-        Lens.CoCScaleBias.w <= 0.0 || all(equal(Lens.CoCScaleBias.xy, vec2(0.0))))
+    if (Lens.Options.x == CompositePass || Lens.ViewportRadius.z <= 0.0 || Lens.CoCScaleBias.w <= 0.0 ||
+        all(equal(Lens.CoCScaleBias.xy, vec2(0.0))))
     {
         OutColor = center;
         return;
@@ -77,34 +77,43 @@ void main()
     float nearWeight = 0.0;
     float farWeight = 0.0;
     for (int y = -kernelExtent; y <= kernelExtent; ++y)
-    for (int x = -kernelExtent; x <= kernelExtent; ++x)
     {
-        float distance = length(vec2(x, y));
-        if (distance > diskExtent) continue;
-        // Clamp the image address, retaining the original disk distance. This
-        // extends edge colors without collapsing the sampling footprint.
-        ivec2 neighbor = clamp(pixel + ivec2(x, y), ivec2(0), extent - 1);
-        float radius = CircleOfConfusion(neighbor);
-        vec3 radiance = texelFetch(sampler2D(SourceColor, PointSampler), neighbor, 0).rgb;
-        if (radius < 0.0)
+        for (int x = -kernelExtent; x <= kernelExtent; ++x)
         {
-            float weight = DiskWeight(-radius, distance) * BlurAmount(-radius);
-            nearRadiance += radiance * weight;
-            nearWeight += weight;
-        }
-        else
-        {
-            float gatherRadius = centerRadius < 0.0 ? max(radius, -centerRadius) : radius;
-            float weight = DiskWeight(gatherRadius, distance);
-            farRadiance += radiance * weight;
-            farWeight += weight;
+            float distance = length(vec2(x, y));
+            if (distance > diskExtent)
+            {
+                continue;
+            }
+            // Clamp the image address, retaining the original disk distance. This
+            // extends edge colors without collapsing the sampling footprint.
+            ivec2 neighbor = clamp(pixel + ivec2(x, y), ivec2(0), extent - 1);
+            float radius = CircleOfConfusion(neighbor);
+            vec3 radiance = texelFetch(sampler2D(SourceColor, PointSampler), neighbor, 0).rgb;
+            if (radius < 0.0)
+            {
+                float weight = DiskWeight(-radius, distance) * BlurAmount(-radius);
+                nearRadiance += radiance * weight;
+                nearWeight += weight;
+            }
+            else
+            {
+                float gatherRadius = centerRadius < 0.0 ? max(radius, -centerRadius) : radius;
+                float weight = DiskWeight(gatherRadius, distance);
+                farRadiance += radiance * weight;
+                farWeight += weight;
+            }
         }
     }
     vec3 result = center.rgb;
     if (farWeight > MinimumWeight)
+    {
         result = mix(result, farRadiance / farWeight, BlurAmount(abs(centerRadius)));
+    }
     if (nearWeight > MinimumWeight)
+    {
         result = mix(result, nearRadiance / nearWeight, clamp(nearWeight, 0.0, 1.0));
+    }
     // A normalized gather may round just above its brightest half-float input.
     OutColor = vec4(clamp(result, vec3(0.0), vec3(MaximumHalfFloatRadiance)), center.a);
 }

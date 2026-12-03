@@ -3,6 +3,8 @@
 #include "Renderer/Shadows/ContactShadowContract.h"
 #include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace Evans::Renderer
 {
@@ -14,7 +16,7 @@ namespace Evans::Renderer
     // these slots. Output is bottom-left R32F with one array layer per sample.
     class OpenGLESContactShadows
     {
-    public:
+      public:
         using ProcLoader = std::function<void*(const char*)>;
         OpenGLESContactShadows();
         ~OpenGLESContactShadows();
@@ -26,8 +28,10 @@ namespace Evans::Renderer
         void AbortFrame();
         bool Dispatch(std::uint32_t depth, bool multisample, const ContactShadowDispatch& desc, std::string& error);
         std::uint32_t Result() const;
-    private:
+        bool ReadVisibility(std::vector<float>& output, std::string& error) const;
+
+      private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
     };
-}
+} // namespace Evans::Renderer

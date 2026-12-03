@@ -1,3 +1,6 @@
+
+#include "TextureSampling.hlsli"
+
 // DX11 cascaded shadow depth producer. The CPU submits one light projection per
 // cascade with stable sphere fitting and a filter guard band. Alpha coverage is
 // evaluated independently for every map; empty maps retain the clear depth.
@@ -31,6 +34,7 @@ cbuffer DrawConstants : register(b0)
     uint4 TextureFlags;
     LightConstants Lights[MaximumLights];
     float4 ShadingParameters;
+    float4 CoatSheen, Anisotropy;
 };
 Texture2D<float4> DiffuseMap : register(t1);
 Texture2D<float4> OpacityMap : register(t3);
@@ -58,15 +62,23 @@ DepthVertex VSMain(VertexInput input)
 }
 void PSMain(DepthVertex input)
 {
-    float diffuseAlpha = TextureFlags.x != 0u ? DiffuseMap.Sample(SurfaceSampler, input.TexCoord).a : 1.0f;
-    float opacity = TextureFlags.z != 0u ? OpacityMap.Sample(SurfaceSampler, input.TexCoord).r : 1.0f;
+    float diffuseAlpha =
+        TextureFlags.x != 0u ? EVSample(DiffuseMap, SurfaceSampler, input.TexCoord, TextureFlags.x).a : 1.0f;
+    float opacity =
+        TextureFlags.z != 0u ? EVSample(OpacityMap, SurfaceSampler, input.TexCoord, TextureFlags.z).r : 1.0f;
     float alpha = saturate(input.Alpha * MaterialParameters.y * diffuseAlpha * opacity);
-    if (MaterialParameters.z > 0.0f) clip(alpha - MaterialParameters.z);
+    if (MaterialParameters.z > 0.0f)
+    {
+        clip(alpha - MaterialParameters.z);
+    }
     else if (RenderParameters.w > 0.5f)
     {
         // Stable interleaved gradient noise approximates partial transmission;
         // true alpha testing always uses the material cutoff instead.
-        if (alpha <= 0.0f) discard;
+        if (alpha <= 0.0f)
+        {
+            discard;
+        }
         float threshold = frac(CoverageNoiseScale * frac(dot(floor(input.Position.xy), CoverageNoiseDirection)));
         clip(alpha - threshold);
     }

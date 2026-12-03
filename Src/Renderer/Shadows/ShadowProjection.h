@@ -18,8 +18,8 @@ namespace Evans::Renderer
     // Finite, rectilinear, increasing [0,1] depth; rigid views and off-center
     // perspective are supported. Oblique/sheared projections are rejected.
     // Distance metrics must survive conversion to the native float interface.
-    [[nodiscard]] bool BuildShadowProjection(const Matrix4& lightViewProjection,
-        ShadowProjection& projection, std::string& error);
+    [[nodiscard]] bool BuildShadowProjection(const Matrix4& lightViewProjection, ShadowProjection& projection,
+                                             std::string& error);
     [[nodiscard]] bool IsValidShadowProjection(const ShadowProjection& projection);
     [[nodiscard]] double ShadowLinearDepth(const ShadowProjection& projection, double deviceDepth);
 
@@ -27,6 +27,6 @@ namespace Evans::Renderer
     // Evaluate at the vertex and perspective-correctly interpolate the result.
     // Using un-divided clip coordinates avoids reconstructing moments from a
     // quantized perspective depth texture. Receivers use the identical encoding.
-    [[nodiscard]] bool BuildShadowDepthEncoding(const ShadowProjection& projection,
-        Float4& encoding, std::string& error);
-}
+    [[nodiscard]] bool BuildShadowDepthEncoding(const ShadowProjection& projection, Float4& encoding,
+                                                std::string& error);
+} // namespace Evans::Renderer

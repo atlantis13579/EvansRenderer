@@ -72,7 +72,10 @@ float4 IntegratePrefix(uint2 destination)
 }
 float4 ReadPrefix(float2 uv, uint boundary)
 {
-    if (boundary == 0) return float4(0, 0, 0, 1);
+    if (boundary == 0)
+    {
+        return float4(0, 0, 0, 1);
+    }
     float2 gridPosition = clamp(uv * ViewAndGridSize.zw, 0.5f, ViewAndGridSize.zw - 0.5f);
     gridPosition.x += float(boundary - 1) * ViewAndGridSize.z;
     float2 atlasSize = ViewAndGridSize.zw * float2(VolumeControl.y, 1);
@@ -93,6 +96,9 @@ float4 ResolveOpaque(uint2 pixel, float2 uv)
 float4 PSMain(float4 rasterPosition : SV_POSITION) : SV_TARGET
 {
     uint2 pixel = (uint2)rasterPosition.xy;
-    if (VolumeControl.x == VolumeIntegrationPhase) return IntegratePrefix(pixel);
+    if (VolumeControl.x == VolumeIntegrationPhase)
+    {
+        return IntegratePrefix(pixel);
+    }
     return ResolveOpaque(pixel, rasterPosition.xy / ViewAndGridSize.xy);
 }

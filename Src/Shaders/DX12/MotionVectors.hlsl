@@ -1,3 +1,6 @@
+
+#include "TextureSampling.hlsli"
+
 // Rigid per-pixel motion vectors from current/previous homogeneous positions.
 // Interpolate the previous clip position before dividing by W, replay opaque
 // alpha coverage against read-only depth, and output top-left pixel displacement,
@@ -49,17 +52,35 @@ VelocityVertex VSVelocity(MeshVertex vertex)
 float4 PSVelocity(VelocityVertex vertex) : SV_TARGET
 {
     float coverage = vertex.Coverage;
-    if (StageFlags.y != 0u) coverage *= LocalMaximumOrDiffuse.Sample(MaterialSampler, vertex.UV).a;
-    if (StageFlags.z != 0u) coverage *= OpacityTexture.Sample(MaterialSampler, vertex.UV).r;
-    if (OpacityCutoff.y > 0) clip(saturate(coverage) - OpacityCutoff.y);
-    if (StageFlags.w == 0u || vertex.PreviousPosition.w <= HomogeneousEpsilon) return 0;
+    if (StageFlags.y != 0u)
+    {
+        coverage *= EVSample(LocalMaximumOrDiffuse, MaterialSampler, vertex.UV, StageFlags.y).a;
+    }
+    if (StageFlags.z != 0u)
+    {
+        coverage *= EVSample(OpacityTexture, MaterialSampler, vertex.UV, StageFlags.z).r;
+    }
+    if (OpacityCutoff.y > 0)
+    {
+        clip(saturate(coverage) - OpacityCutoff.y);
+    }
+    if (StageFlags.w == 0u || vertex.PreviousPosition.w <= HomogeneousEpsilon)
+    {
+        return 0;
+    }
     float3 oldNdc = vertex.PreviousPosition.xyz / vertex.PreviousPosition.w;
-    if (!all(isfinite(oldNdc)) || oldNdc.z < 0 || oldNdc.z > FarDepth) return 0;
+    if (!all(isfinite(oldNdc)) || oldNdc.z < 0 || oldNdc.z > FarDepth)
+    {
+        return 0;
+    }
     float2 oldPixel = (oldNdc.xy * float2(0.5f, -0.5f) + 0.5f) * ExtentExposureRadius.xy;
     // Remove camera sampling offsets; the shutter consumes physical motion.
     float2 travel = vertex.RasterPosition.xy - oldPixel - OpacityCutoff.zw;
-    if (any(abs(travel) > HalfFloatMaximum)) return 0;
+    if (any(abs(travel) > HalfFloatMaximum))
+    {
+        return 0;
+    }
     // Raw displacement stays reusable; MotionBlur owns shutter scaling.
     // Store distance from far depth to retain perspective precision in RGBA16F.
-    return float4(travel, 1-oldNdc.z, 1);
+    return float4(travel, 1 - oldNdc.z, 1);
 }

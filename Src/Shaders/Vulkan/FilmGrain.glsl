@@ -5,8 +5,9 @@
 void main()
 {
     const float TriangleFarCorner = 3.0;
-    vec2 position = gl_VertexIndex == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexIndex == 1 ? vec2(TriangleFarCorner, -1.0) : vec2(-1.0, TriangleFarCorner);
+    vec2 position = gl_VertexIndex == 0   ? vec2(-1.0, -1.0)
+                    : gl_VertexIndex == 1 ? vec2(TriangleFarCorner, -1.0)
+                                          : vec2(-1.0, TriangleFarCorner);
     gl_Position = vec4(position, 0.0, 1.0);
 }
 #else
@@ -14,7 +15,8 @@ layout(set = 0, binding = 0, std140) uniform PostConstants
 {
     vec4 InverseExtentStrengths;
     uvec4 GrainSeedReserved;
-} Post;
+}
+Post;
 layout(set = 0, binding = 2) uniform texture2D SceneColor;
 layout(set = 0, binding = 5) uniform sampler ColorSampler;
 layout(location = 0) out vec4 OutputColor;
@@ -26,13 +28,13 @@ const float SrgbOffset = 0.055;
 const float SrgbGamma = 2.4;
 vec3 ToDisplay(vec3 linear)
 {
-    return mix(SrgbScale * pow(max(linear, vec3(0.0)), vec3(1.0 / SrgbGamma)) - SrgbOffset,
-        SrgbSlope * linear, lessThanEqual(linear, vec3(SrgbToe)));
+    return mix(SrgbScale * pow(max(linear, vec3(0.0)), vec3(1.0 / SrgbGamma)) - SrgbOffset, SrgbSlope * linear,
+               lessThanEqual(linear, vec3(SrgbToe)));
 }
 vec3 ToLinear(vec3 display)
 {
-    return mix(pow((display + SrgbOffset) / SrgbScale, vec3(SrgbGamma)),
-        display / SrgbSlope, lessThanEqual(display, vec3(SrgbEncodedToe)));
+    return mix(pow((display + SrgbOffset) / SrgbScale, vec3(SrgbGamma)), display / SrgbSlope,
+               lessThanEqual(display, vec3(SrgbEncodedToe)));
 }
 void main()
 {

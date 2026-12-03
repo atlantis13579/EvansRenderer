@@ -18,7 +18,7 @@ namespace Evans::Renderer
     // callers must not present this count as a compilation percentage.
     class ShaderPreparationProgress
     {
-    public:
+      public:
         [[nodiscard]] ShaderPreparationStatus Read() const
         {
             std::lock_guard<std::mutex> lock(Mutex);
@@ -30,7 +30,8 @@ namespace Evans::Renderer
             Status.Source = std::string(api) + "/" + file;
             ++Status.SourcesLoaded;
         }
-    private:
+
+      private:
         mutable std::mutex Mutex;
         ShaderPreparationStatus Status;
     };
@@ -39,17 +40,32 @@ namespace Evans::Renderer
     // concurrent backends from publishing into another viewport generation.
     class ShaderPreparationScope
     {
-    public:
+      public:
         explicit ShaderPreparationScope(std::shared_ptr<ShaderPreparationProgress> progress)
-            : Previous(std::move(Current)) { Current = std::move(progress); }
-        ~ShaderPreparationScope() { Current = std::move(Previous); }
+            : Previous(std::move(Current))
+        {
+            Current = std::move(progress);
+        }
+        ~ShaderPreparationScope()
+        {
+            Current = std::move(Previous);
+        }
         ShaderPreparationScope(const ShaderPreparationScope&) = delete;
         ShaderPreparationScope& operator=(const ShaderPreparationScope&) = delete;
         static void SourceLoaded(const char* api, const char* file)
-        { if (Current) Current->SourceLoaded(api, file); }
-        [[nodiscard]] static std::shared_ptr<ShaderPreparationProgress> Capture() { return Current; }
-    private:
+        {
+            if (Current)
+            {
+                Current->SourceLoaded(api, file);
+            }
+        }
+        [[nodiscard]] static std::shared_ptr<ShaderPreparationProgress> Capture()
+        {
+            return Current;
+        }
+
+      private:
         inline static thread_local std::shared_ptr<ShaderPreparationProgress> Current;
         std::shared_ptr<ShaderPreparationProgress> Previous;
     };
-}
+} // namespace Evans::Renderer

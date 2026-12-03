@@ -10,46 +10,40 @@
 namespace Evans::Editor
 {
 
-enum class EditorPresentationAPI : std::uint8_t
-{
-    DX11,
-    DX12,
-    Metal,
-    OpenGLES,
-    Vulkan
-};
+    enum class EditorPresentationAPI : std::uint8_t
+    {
+        DX11,
+        DX12,
+        Metal,
+        OpenGLES,
+        Vulkan
+    };
 
-class IEditorPresenter
-{
-public:
-    virtual ~IEditorPresenter() = default;
+    class IEditorPresenter
+    {
+      public:
+        virtual ~IEditorPresenter() = default;
 
-    virtual bool Initialize(void* nativeWindow, int width, int height) = 0;
-    virtual void Shutdown() noexcept = 0;
-    virtual bool Resize(int width, int height) = 0;
+        virtual bool Initialize(void* nativeWindow, int width, int height) = 0;
+        virtual void Shutdown() noexcept = 0;
+        virtual bool Resize(int width, int height) = 0;
 
-    virtual bool BeginFrame(
-        const Image& viewportImage,
-        std::uint64_t viewportRevision,
-        int viewportX,
-        int viewportY,
-        int viewportWidth,
-        int viewportHeight) = 0;
-    virtual void DrawImgui() = 0;
-    virtual bool EndFrame() = 0;
+        virtual bool BeginFrame(const Image& viewportImage, std::uint64_t viewportRevision, int viewportX,
+                                int viewportY, int viewportWidth, int viewportHeight) = 0;
+        virtual void DrawImgui() = 0;
+        virtual bool EndFrame() = 0;
 
-    [[nodiscard]] virtual bool IsInitialized() const noexcept = 0;
-    [[nodiscard]] virtual EditorPresentationAPI API() const noexcept = 0;
-    [[nodiscard]] virtual const std::string& LastError() const noexcept = 0;
-};
+        [[nodiscard]] virtual bool IsInitialized() const noexcept = 0;
+        [[nodiscard]] virtual EditorPresentationAPI API() const noexcept = 0;
+        [[nodiscard]] virtual const std::string& LastError() const noexcept = 0;
+    };
 
-[[nodiscard]] std::unique_ptr<IEditorPresenter> CreateEditorPresenter(EditorPresentationAPI api);
-[[nodiscard]] const char* ToString(EditorPresentationAPI api) noexcept;
+    [[nodiscard]] std::unique_ptr<IEditorPresenter> CreateEditorPresenter(EditorPresentationAPI api);
+    [[nodiscard]] const char* ToString(EditorPresentationAPI api) noexcept;
 
-// Native realtime selections choose their matching presentation API.
-// CPU software outputs retain the most recent window API.
-[[nodiscard]] EditorPresentationAPI ResolvePresentationAPI(
-    std::string_view backendId,
-    EditorPresentationAPI lastRealtimeAPI) noexcept;
+    // Native realtime selections choose their matching presentation API.
+    // CPU software outputs retain the most recent window API.
+    [[nodiscard]] EditorPresentationAPI ResolvePresentationAPI(std::string_view backendId,
+                                                               EditorPresentationAPI lastRealtimeAPI) noexcept;
 
 } // namespace Evans::Editor

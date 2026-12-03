@@ -1,4 +1,7 @@
 #version 450
+
+#include "TextureSampling.glsl"
+
 // Independent Vulkan depth producer for practical parallel-split shadow maps.
 // Each draw receives one CPU-fitted light projection. Receivers select intervals
 // and blend their visibility in the separate shading/deferred technique files.
@@ -31,7 +34,9 @@ layout(set = 0, binding = 0, std140, row_major) uniform DepthDraw
     uvec4 TextureFlags;
     SceneLight Lights[MaximumLights];
     vec4 ShadingParameters;
-} Draw;
+    vec4 CoatSheen, Anisotropy;
+}
+Draw;
 
 #ifdef EVANS_VERTEX_STAGE
 layout(location = 0) in vec3 InPosition;
@@ -60,19 +65,28 @@ const vec2 CoverageNoiseDirection = vec2(0.06711056, 0.00583715);
 void main()
 {
     float diffuseAlpha = Draw.TextureFlags.x != 0u
-        ? texture(sampler2D(DiffuseImage, MaterialSampler), MaterialUV).a : 1.0;
-    float textureOpacity = Draw.TextureFlags.z != 0u
-        ? texture(sampler2D(OpacityImage, MaterialSampler), MaterialUV).r : 1.0;
+                             ? EVSampleSeparate(DiffuseImage, MaterialSampler, MaterialUV, float(Draw.TextureFlags.x)).a
+                             : 1.0;
+    float textureOpacity =
+        Draw.TextureFlags.z != 0u
+            ? EVSampleSeparate(OpacityImage, MaterialSampler, MaterialUV, float(Draw.TextureFlags.z)).r
+            : 1.0;
     float alpha = clamp(VertexOpacity * Draw.MaterialParameters.y * diffuseAlpha * textureOpacity, 0.0, 1.0);
     if (Draw.MaterialParameters.z > 0.0)
     {
-        if (alpha < Draw.MaterialParameters.z) discard;
+        if (alpha < Draw.MaterialParameters.z)
+        {
+            discard;
+        }
     }
     else if (Draw.RenderParameters.w > BlendingEnabled)
     {
         // Fixed interleaved gradient coverage avoids temporal shadow flicker.
         float threshold = fract(CoverageNoiseMultiplier * fract(dot(floor(gl_FragCoord.xy), CoverageNoiseDirection)));
-        if (alpha <= 0.0 || alpha < threshold) discard;
+        if (alpha <= 0.0 || alpha < threshold)
+        {
+            discard;
+        }
     }
 }
 #endif

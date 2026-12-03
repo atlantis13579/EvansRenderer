@@ -23,13 +23,14 @@ namespace Evans::Renderer
     // restores the depth-layout snapshot. Compute bindings/push constants change.
     class VulkanForwardPlus
     {
-    public:
+      public:
         explicit VulkanForwardPlus(TiledLightShader shader = TiledLightShader::ForwardPlus);
         ~VulkanForwardPlus(); // Waits for registered submissions; device stays alive.
         VulkanForwardPlus(const VulkanForwardPlus&) = delete;
         VulkanForwardPlus& operator=(const VulkanForwardPlus&) = delete;
         bool Initialize(VulkanABI::VkDevice device, const VulkanABI::VkPhysicalDeviceMemoryProperties& memory,
-            const VulkanABI::PhysicalDeviceLimitsPrefix& limits, VulkanABI::PFN_vkGetDeviceProcAddr load, std::string& error);
+                        const VulkanABI::PhysicalDeviceLimitsPrefix& limits, VulkanABI::PFN_vkGetDeviceProcAddr load,
+                        std::string& error);
         bool BeginFrame(std::string& error);
         bool AbortFrame(std::string& error);
         bool MarkSubmitted(std::string& error);
@@ -40,13 +41,15 @@ namespace Evans::Renderer
         bool Shutdown(std::string& error);
         VulkanABI::VkFence SubmissionFence() const;
         bool Record(VulkanABI::VkCommandBuffer commands, const VulkanForwardPlusDepth& depth,
-            VulkanABI::VkImageLayout& layout, const Matrix4& camera,
-            const std::vector<ForwardPlusLightBounds>& lights, const ForwardPlusParameters& parameters, std::string& error);
+                    VulkanABI::VkImageLayout& layout, const Matrix4& camera,
+                    const std::vector<ForwardPlusLightBounds>& lights, const ForwardPlusParameters& parameters,
+                    std::string& error);
         VulkanABI::VkDescriptorBufferInfo Headers() const;
         VulkanABI::VkDescriptorBufferInfo Indices() const;
         ForwardPlusGrid Grid() const;
-    private:
+
+      private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
     };
-}
+} // namespace Evans::Renderer

@@ -15,7 +15,7 @@ namespace Evans::Renderer
     // texture and must retain it through completion, with default sample positions.
     class MetalContactShadows
     {
-    public:
+      public:
         MetalContactShadows();
         ~MetalContactShadows();
         MetalContactShadows(const MetalContactShadows&) = delete;
@@ -26,8 +26,9 @@ namespace Evans::Renderer
         bool AbortFrame(std::string& error);
         bool Record(void* commandBuffer, void* depthTexture, const ContactShadowDispatch& trace, std::string& error);
         void* Result() const;
-    private:
+
+      private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
     };
-}
+} // namespace Evans::Renderer

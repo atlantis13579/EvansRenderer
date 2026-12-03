@@ -30,13 +30,12 @@ namespace Evans::Renderer
         Float4 BoundsMinimum;
         Float4 BoundsMaximum;
         Float4 Material;
-        ShaderUInt4 Draw; // Index count, first index, signed base-vertex bits, candidate count.
+        ShaderUInt4 Draw;    // Index count, first index, signed base-vertex bits, candidate count.
         ShaderUInt4 Control; // Frustum test enabled, reserved YZW.
     };
-    static_assert(sizeof(GpuDrivenCullConstants) == 208 &&
-        offsetof(GpuDrivenCullConstants, Material) == 160 &&
-        offsetof(GpuDrivenCullConstants, Draw) == 176 &&
-        offsetof(GpuDrivenCullConstants, Control) == 192, "GPU visibility uniform ABI changed");
+    static_assert(sizeof(GpuDrivenCullConstants) == 208 && offsetof(GpuDrivenCullConstants, Material) == 160 &&
+                      offsetof(GpuDrivenCullConstants, Draw) == 176 && offsetof(GpuDrivenCullConstants, Control) == 192,
+                  "GPU visibility uniform ABI changed");
 
     // D3D11/12, Vulkan, ES 3.1 and Metal share these five packed words. ES calls
     // the last word reservedMustBeZero; all consumers use a zero first instance.
@@ -48,9 +47,9 @@ namespace Evans::Renderer
         std::int32_t BaseVertex = 0;
         std::uint32_t FirstInstance = 0;
     };
-    static_assert(sizeof(GpuDrivenIndexedArguments) == 20 &&
-        offsetof(GpuDrivenIndexedArguments, BaseVertex) == 12 &&
-        offsetof(GpuDrivenIndexedArguments, FirstInstance) == 16, "Indexed indirect ABI changed");
+    static_assert(sizeof(GpuDrivenIndexedArguments) == 20 && offsetof(GpuDrivenIndexedArguments, BaseVertex) == 12 &&
+                      offsetof(GpuDrivenIndexedArguments, FirstInstance) == 16,
+                  "Indexed indirect ABI changed");
     static_assert(sizeof(InstanceConstantBlock) == 15440, "GPU compaction output ABI changed");
 
     struct GpuDrivenBatchDesc
@@ -72,15 +71,16 @@ namespace Evans::Renderer
 
     // Validation/packing only: offscreen objects must survive this CPU step.
     // A failed upload is cleared so a caller cannot accidentally reuse a draw.
-    [[nodiscard]] bool BuildGpuDrivenBatch(const GpuDrivenBatchDesc& desc,
-        GpuDrivenBatchUpload& output);
+    [[nodiscard]] bool BuildGpuDrivenBatch(const GpuDrivenBatchDesc& desc, GpuDrivenBatchUpload& output);
 
-    [[nodiscard]] inline bool GpuDrivenDrawMatches(const GpuDrivenBatchDesc& desc,
-        const Matrix4& world, const Matrix4& camera, const PipelineState& pipeline, const PassDesc& pass)
+    [[nodiscard]] inline bool GpuDrivenDrawMatches(const GpuDrivenBatchDesc& desc, const Matrix4& world,
+                                                   const Matrix4& camera, const PipelineState& pipeline,
+                                                   const PassDesc& pass)
     {
         return !desc.Instances.empty() && desc.Instances.front().WorldTransform.Values == world.Values &&
-            desc.RenderViewProjection.Values == camera.Values && desc.Material.X == pipeline.Color.W * pipeline.MaterialOpacity &&
-            desc.Wireframe == (pipeline.Fill == FillMode::Wireframe) && !pipeline.BlendEnabled &&
-            !pipeline.OutlineExtrusion && pass.Type != PassType::Outline && !pass.DepthPeelingLayer;
+               desc.RenderViewProjection.Values == camera.Values &&
+               desc.Material.X == pipeline.Color.W * pipeline.MaterialOpacity &&
+               desc.Wireframe == (pipeline.Fill == FillMode::Wireframe) && !pipeline.BlendEnabled &&
+               !pipeline.OutlineExtrusion && pass.Type != PassType::Outline && !pass.DepthPeelingLayer;
     }
-}
+} // namespace Evans::Renderer

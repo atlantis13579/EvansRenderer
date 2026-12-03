@@ -12,11 +12,17 @@ struct HdrUniforms
     float4 FlareThresholdIntensitySpacingRadius;
     float4 FlareAspect;
 };
-struct HdrVertex { float4 Position [[position]]; float2 UV; };
+struct HdrVertex
+{
+    float4 Position [[position]];
+    float2 UV;
+};
 vertex HdrVertex HdrVertexMain(uint vertexId [[vertex_id]])
 {
     const float FullscreenExtent = 3.0;
-    float2 corner = vertexId == 0 ? float2(-1.0) : vertexId == 1 ? float2(FullscreenExtent, -1.0) : float2(-1.0, FullscreenExtent);
+    float2 corner = vertexId == 0   ? float2(-1.0)
+                    : vertexId == 1 ? float2(FullscreenExtent, -1.0)
+                                    : float2(-1.0, FullscreenExtent);
     return {float4(corner, 0.0, 1.0), corner * float2(0.5, -0.5) + 0.5};
 }
 float4 ReadClamped(texture2d<float> image, float2 coordinate)
@@ -39,9 +45,8 @@ float3 FeatureSample(texture2d<float> scene, float2 uv)
     float2 edge = min(uv, 1.0 - uv);
     return ReadClamped(scene, uv).rgb * smoothstep(0.0, EdgeFade, min(edge.x, edge.y));
 }
-fragment float4 HdrFragmentMain(HdrVertex input [[stage_in]],
-    constant HdrUniforms& uniforms [[buffer(0)]], texture2d<float> scene [[texture(0)]],
-    texture2d<float> flare [[texture(1)]])
+fragment float4 HdrFragmentMain(HdrVertex input [[stage_in]], constant HdrUniforms& uniforms [[buffer(0)]],
+                                texture2d<float> scene [[texture(0)]], texture2d<float> flare [[texture(1)]])
 {
     const uint Extract = 6, Generate = 7, BlurX = 8, BlurY = 9;
     const float MaximumHalfRadiance = 65504.0;
@@ -49,7 +54,8 @@ fragment float4 HdrFragmentMain(HdrVertex input [[stage_in]],
     const int GhostCount = 4;
     // Artistic signed magnifications and spectral tints; no lens texture lookup.
     const float GhostScale[GhostCount] = {-1.0, -0.5, 0.5, 1.5};
-    const float3 GhostTint[GhostCount] = {float3(1.0, 0.65, 0.35), float3(0.4, 0.75, 1.0), float3(0.65, 1.0, 0.5), float3(1.0, 0.4, 0.65)};
+    const float3 GhostTint[GhostCount] = {float3(1.0, 0.65, 0.35), float3(0.4, 0.75, 1.0), float3(0.65, 1.0, 0.5),
+                                          float3(1.0, 0.4, 0.65)};
     const float HaloThickness = 0.08, HaloIntensity = 0.5;
     const int FilterRadius = 2;
     const float FilterWeights[3] = {0.375, 0.25, 0.0625}; // Normalized binomial convolution.
@@ -58,9 +64,14 @@ fragment float4 HdrFragmentMain(HdrVertex input [[stage_in]],
     {
         float3 accumulated = 0.0;
         for (int y = 0; y < 2; ++y)
+        {
             for (int x = 0; x < 2; ++x)
-                accumulated += BrightRadiance(scene, input.UV + (float2(x, y) - 0.5) * uniforms.InverseSourceExtentBloom.xy,
-                    uniforms.FlareThresholdIntensitySpacingRadius.x);
+            {
+                accumulated +=
+                    BrightRadiance(scene, input.UV + (float2(x, y) - 0.5) * uniforms.InverseSourceExtentBloom.xy,
+                                   uniforms.FlareThresholdIntensitySpacingRadius.x);
+            }
+        }
         const float BoxWeight = 0.25;
         return float4(min(accumulated * BoxWeight, MaximumHalfRadiance), 0.0);
     }
@@ -69,7 +80,11 @@ fragment float4 HdrFragmentMain(HdrVertex input [[stage_in]],
         float2 centered = input.UV - 0.5;
         float3 features = 0.0;
         for (int ghost = 0; ghost < GhostCount; ++ghost)
-            features += FeatureSample(scene, 0.5 + centered / (GhostScale[ghost] * uniforms.FlareThresholdIntensitySpacingRadius.z)) * GhostTint[ghost] / GhostCount;
+        {
+            features += FeatureSample(scene, 0.5 + centered / (GhostScale[ghost] *
+                                                               uniforms.FlareThresholdIntensitySpacingRadius.z)) *
+                        GhostTint[ghost] / GhostCount;
+        }
         float2 radial = centered * float2(uniforms.FlareAspect.x, 1.0);
         float distanceToCenter = length(radial);
         float radius = uniforms.FlareThresholdIntensitySpacingRadius.w;
@@ -84,12 +99,19 @@ fragment float4 HdrFragmentMain(HdrVertex input [[stage_in]],
     }
     if (operation == BlurX || operation == BlurY)
     {
-        float2 direction = operation == BlurX ? float2(uniforms.InverseSourceExtentBloom.x, 0.0) : float2(0.0, uniforms.InverseSourceExtentBloom.y);
+        float2 direction = operation == BlurX ? float2(uniforms.InverseSourceExtentBloom.x, 0.0)
+                                              : float2(0.0, uniforms.InverseSourceExtentBloom.y);
         float3 filtered = ReadClamped(scene, input.UV).rgb * FilterWeights[0];
         for (int tap = 1; tap <= FilterRadius; ++tap)
-            filtered += (ReadClamped(scene, input.UV + direction * tap).rgb + ReadClamped(scene, input.UV - direction * tap).rgb) * FilterWeights[tap];
+        {
+            filtered += (ReadClamped(scene, input.UV + direction * tap).rgb +
+                         ReadClamped(scene, input.UV - direction * tap).rgb) *
+                        FilterWeights[tap];
+        }
         return float4(min(filtered, MaximumHalfRadiance), 0.0);
     }
     float4 original = ReadClamped(scene, input.UV);
-    return float4(min(original.rgb + ReadClamped(flare, input.UV).rgb * uniforms.FlareThresholdIntensitySpacingRadius.y, MaximumHalfRadiance), original.a);
+    return float4(min(original.rgb + ReadClamped(flare, input.UV).rgb * uniforms.FlareThresholdIntensitySpacingRadius.y,
+                      MaximumHalfRadiance),
+                  original.a);
 }

@@ -19,24 +19,27 @@ namespace Evans::Renderer
     // zero. Explicit epochs and reversed time still discard correspondence.
     class FrameHistory
     {
-    public:
+      public:
         static constexpr double MinimumIntervalSeconds = 1.0e-6;
         static constexpr double MaximumIntervalSeconds = 0.25;
 
         static bool IsFinite(const Matrix4& matrix) noexcept
         {
             return std::all_of(matrix.Values.begin(), matrix.Values.end(),
-                [](float value) { return std::isfinite(value); });
+                               [](float value)
+                               {
+                                   return std::isfinite(value);
+                               });
         }
 
-        [[nodiscard]] MotionFrame Describe(const Matrix4& currentViewProjection,
-            double sampleTimeSeconds, std::uint64_t epoch) const noexcept
+        [[nodiscard]] MotionFrame Describe(const Matrix4& currentViewProjection, double sampleTimeSeconds,
+                                           std::uint64_t epoch) const noexcept
         {
             MotionFrame result;
             result.PreviousViewProjection = currentViewProjection;
             const double interval = sampleTimeSeconds - SampleTimeSeconds;
-            if (Valid && Epoch == epoch && std::isfinite(sampleTimeSeconds) &&
-                IsFinite(currentViewProjection) && std::isfinite(interval) && interval >= 0.0)
+            if (Valid && Epoch == epoch && std::isfinite(sampleTimeSeconds) && IsFinite(currentViewProjection) &&
+                std::isfinite(interval) && interval >= 0.0)
             {
                 result.PreviousViewProjection = ViewProjection;
                 result.CorrespondenceValid = true;
@@ -46,8 +49,7 @@ namespace Evans::Renderer
             return result;
         }
 
-        void Commit(const Matrix4& viewProjection, double sampleTimeSeconds,
-            std::uint64_t epoch) noexcept
+        void Commit(const Matrix4& viewProjection, double sampleTimeSeconds, std::uint64_t epoch) noexcept
         {
             Valid = std::isfinite(sampleTimeSeconds) && IsFinite(viewProjection);
             ViewProjection = viewProjection;
@@ -55,12 +57,15 @@ namespace Evans::Renderer
             Epoch = epoch;
         }
 
-        void Reset() noexcept { Valid = false; }
+        void Reset() noexcept
+        {
+            Valid = false;
+        }
 
-    private:
+      private:
         Matrix4 ViewProjection;
         double SampleTimeSeconds = 0.0;
         std::uint64_t Epoch = 0;
         bool Valid = false;
     };
-}
+} // namespace Evans::Renderer

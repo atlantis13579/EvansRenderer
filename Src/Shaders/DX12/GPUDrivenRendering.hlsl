@@ -11,7 +11,8 @@ static const uint TransformArrayOffset = (MatrixRows + 1) * VectorBytes;
 static const uint AabbCorners = 8;
 static const uint XCornerBit = 1, YCornerBit = 2, ZCornerBit = 4;
 static const uint ArgumentWordBytes = 4;
-static const uint IndexCountWord = 0, InstanceCountWord = 1, FirstIndexWord = 2, BaseVertexWord = 3, FirstInstanceWord = 4;
+static const uint IndexCountWord = 0, InstanceCountWord = 1, FirstIndexWord = 2, BaseVertexWord = 3,
+                  FirstInstanceWord = 4;
 static const float BoundaryTolerance = 1.0e-5;
 
 struct RigidInstance
@@ -41,25 +42,32 @@ bool IntersectsCamera(uint objectIndex)
     bool2 rejectedDepth = true;
     [unroll] for (uint corner = 0; corner < AabbCorners; ++corner)
     {
-        float4 local = float4((corner & XCornerBit) != 0 ? BoxMax.x : BoxMin.x,
-            (corner & YCornerBit) != 0 ? BoxMax.y : BoxMin.y,
-            (corner & ZCornerBit) != 0 ? BoxMax.z : BoxMin.z, 1.0);
-        float4 world = float4(dot(object.World[0], local), dot(object.World[1], local), dot(object.World[2], local), dot(object.World[3], local));
-        float4 clip = float4(dot(CullingCamera[0], world), dot(CullingCamera[1], world), dot(CullingCamera[2], world), dot(CullingCamera[3], world));
+        float4 local =
+            float4((corner & XCornerBit) != 0 ? BoxMax.x : BoxMin.x, (corner & YCornerBit) != 0 ? BoxMax.y : BoxMin.y,
+                   (corner & ZCornerBit) != 0 ? BoxMax.z : BoxMin.z, 1.0);
+        float4 world = float4(dot(object.World[0], local), dot(object.World[1], local), dot(object.World[2], local),
+                              dot(object.World[3], local));
+        float4 clip = float4(dot(CullingCamera[0], world), dot(CullingCamera[1], world), dot(CullingCamera[2], world),
+                             dot(CullingCamera[3], world));
         float4 sides = float4(clip.w + clip.x, clip.w - clip.x, clip.w + clip.y, clip.w - clip.y);
         float2 nearFar = float2(clip.z, clip.w - clip.z);
-        if (!all(isfinite(sides)) || !all(isfinite(nearFar))) return true;
+        if (!all(isfinite(sides)) || !all(isfinite(nearFar)))
+        {
+            return true;
+        }
         rejectedSides = rejectedSides && sides < -BoundaryTolerance;
         rejectedDepth = rejectedDepth && nearFar < -BoundaryTolerance;
     }
     return !(any(rejectedSides) || any(rejectedDepth));
 }
 
-[numthreads(BatchCapacity, 1, 1)]
-void CSCull(uint threadIndex : SV_GroupIndex)
+[numthreads(BatchCapacity, 1, 1)] void CSCull(uint threadIndex : SV_GroupIndex)
 {
     bool accepted = false;
-    if (threadIndex < min(IndexedDraw.w, BatchCapacity)) accepted = Options.x == 0 || IntersectsCamera(threadIndex);
+    if (threadIndex < min(IndexedDraw.w, BatchCapacity))
+    {
+        accepted = Options.x == 0 || IntersectsCamera(threadIndex);
+    }
     InclusiveCount[threadIndex] = accepted ? 1 : 0;
     GroupMemoryBarrierWithGroupSync();
     for (uint distance = 1; distance < BatchCapacity; distance *= 2)
@@ -80,13 +88,16 @@ void CSCull(uint threadIndex : SV_GroupIndex)
             VisibleInstances.Store4(address + (MatrixRows + row) * VectorBytes, asuint(object.NormalWorld[row]));
             VisibleInstances.Store4(address + (2 * MatrixRows + row) * VectorBytes, asuint(object.PreviousClip[row]));
         }
-        VisibleInstances.Store4(address+192,asuint(object.Wind));
-        VisibleInstances.Store4(address+208,asuint(object.Gust));
-        VisibleInstances.Store4(address+224,asuint(object.VegetationHistory));
+        VisibleInstances.Store4(address + 192, asuint(object.Wind));
+        VisibleInstances.Store4(address + 208, asuint(object.Gust));
+        VisibleInstances.Store4(address + 224, asuint(object.VegetationHistory));
     }
     if (threadIndex == 0)
     {
-        for (uint row = 0; row < MatrixRows; ++row) VisibleInstances.Store4(row * VectorBytes, asuint(DrawingCamera[row]));
+        for (uint row = 0; row < MatrixRows; ++row)
+        {
+            VisibleInstances.Store4(row * VectorBytes, asuint(DrawingCamera[row]));
+        }
         VisibleInstances.Store4(MatrixRows * VectorBytes, asuint(Coverage));
         IndexedCommand.Store(IndexCountWord * ArgumentWordBytes, IndexedDraw.x);
         IndexedCommand.Store(InstanceCountWord * ArgumentWordBytes, InclusiveCount[BatchCapacity - 1]);

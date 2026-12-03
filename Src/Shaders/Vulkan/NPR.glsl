@@ -7,8 +7,9 @@
 void main()
 {
     const float TriangleFarCorner = 3.0;
-    vec2 position = gl_VertexIndex == 0 ? vec2(-1, -1) :
-        gl_VertexIndex == 1 ? vec2(TriangleFarCorner, -1) : vec2(-1, TriangleFarCorner);
+    vec2 position = gl_VertexIndex == 0   ? vec2(-1, -1)
+                    : gl_VertexIndex == 1 ? vec2(TriangleFarCorner, -1)
+                                          : vec2(-1, TriangleFarCorner);
     gl_Position = vec4(position, 0, 1);
 }
 #else
@@ -21,7 +22,8 @@ layout(set = 0, binding = 0, std140) uniform PostConstants
     vec4 NprStyle;
     vec4 NprHatch;
     vec4 NprTone;
-} Post;
+}
+Post;
 layout(set = 0, binding = 2) uniform texture2D SceneColor;
 layout(set = 0, binding = 5) uniform sampler ColorSampler;
 layout(location = 0) out vec4 OutputColor;
@@ -48,6 +50,7 @@ float xdog(ivec2 pixel, ivec2 extent)
     int radius = min(RadiusLimit, int(ceil(TruncationSigma * Post.NprEdge.x * WideScale)));
     vec2 radiance = vec2(0), weights = vec2(0);
     for (int y = -radius; y <= radius; ++y)
+    {
         for (int x = -radius; x <= radius; ++x)
         {
             ivec2 address = clamp(pixel + ivec2(x, y), ivec2(0), extent - 1);
@@ -56,6 +59,7 @@ float xdog(ivec2 pixel, ivec2 extent)
             radiance += gaussian * dot(toDisplay(linear), DisplayLuma);
             weights += gaussian;
         }
+    }
     vec2 blurred = radiance / weights;
     float difference = blurred.x - Post.NprEdge.y * blurred.y;
     // For negative arguments 1+tanh(x) = 2 exp(2x)/(1+exp(2x)); no overflow.
@@ -81,9 +85,9 @@ void main()
     vec3 levels = vec3(LightTone, MiddleTone, DarkTone);
     vec3 tonalCoverage = smoothstep(levels - Transition, levels + Transition, vec3(1.0 - dot(display, DisplayLuma)));
     vec2 direction = Post.NprHatch.zw;
-    vec3 strokes = vec3(hatch(gl_FragCoord.xy, direction),
-        hatch(gl_FragCoord.xy, vec2(-direction.y, direction.x)),
-        hatch(gl_FragCoord.xy, vec2(direction.x - direction.y, direction.x + direction.y) * DiagonalScale));
+    vec3 strokes =
+        vec3(hatch(gl_FragCoord.xy, direction), hatch(gl_FragCoord.xy, vec2(-direction.y, direction.x)),
+             hatch(gl_FragCoord.xy, vec2(direction.x - direction.y, direction.x + direction.y) * DiagonalScale));
     vec3 transmission = 1.0 - strokes * tonalCoverage * Post.NprStyle.y;
     float edge = Post.NprStyle.x > 0.0 ? xdog(pixel, extent) : 1.0;
     float intervals = Post.NprTone.x - 1.0;

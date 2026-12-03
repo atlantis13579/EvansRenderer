@@ -17,7 +17,11 @@ static const uint VerticalBlur = 2u;
 static const int BlurRadius = 4;
 static const float GaussianKernel[5] = {0.20416369f, 0.18017382f, 0.12383154f, 0.06628225f, 0.02763055f};
 static const float DownsampleNormalization = 0.25f;
-struct FullscreenOutput { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct FullscreenOutput
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 FullscreenOutput VSMain(uint id : SV_VertexID)
 {
     FullscreenOutput result;
@@ -33,8 +37,12 @@ float4 PSMain(FullscreenOutput fragment) : SV_TARGET
     {
         float2 delta = InverseSourceExtentBloom.xy * 0.5f;
         float3 total = max(SourceColor.SampleLevel(ClampSampler, uv - delta, 0).rgb - InverseSourceExtentBloom.z, 0.0f);
-        total += max(SourceColor.SampleLevel(ClampSampler, uv + delta * float2(1.0f, -1.0f), 0).rgb - InverseSourceExtentBloom.z, 0.0f);
-        total += max(SourceColor.SampleLevel(ClampSampler, uv + delta * float2(-1.0f, 1.0f), 0).rgb - InverseSourceExtentBloom.z, 0.0f);
+        total += max(SourceColor.SampleLevel(ClampSampler, uv + delta * float2(1.0f, -1.0f), 0).rgb -
+                         InverseSourceExtentBloom.z,
+                     0.0f);
+        total += max(SourceColor.SampleLevel(ClampSampler, uv + delta * float2(-1.0f, 1.0f), 0).rgb -
+                         InverseSourceExtentBloom.z,
+                     0.0f);
         total += max(SourceColor.SampleLevel(ClampSampler, uv + delta, 0).rgb - InverseSourceExtentBloom.z, 0.0f);
         return float4(min(total * DownsampleNormalization, MaximumHalfFloatRadiance), source.a);
     }

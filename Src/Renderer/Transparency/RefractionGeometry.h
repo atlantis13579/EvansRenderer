@@ -31,20 +31,24 @@ namespace Evans::Renderer
     // transform/material. No lightmap UVs, bake results or new asset are needed.
     // Empty scenes/LOD ranges are valid; malformed input clears output.
     [[nodiscard]] bool BuildRefractionGeometry(
-        const std::vector<std::shared_ptr<const RefractionSourceGeometry>>& sources,
-        RefractionGeometry& output, std::string& error);
+        const std::vector<std::shared_ptr<const RefractionSourceGeometry>>& sources, RefractionGeometry& output,
+        std::string& error);
 
     class PreparedRefractionGeometry
     {
-    public:
+      public:
         // Pointer identity is sufficient only because published source snapshots
         // are immutable. Transform/material/visibility edits do not rebuild them.
-        [[nodiscard]] bool Prepare(const std::vector<std::shared_ptr<const RefractionSourceGeometry>>& sources, std::string& error);
-        [[nodiscard]] const std::shared_ptr<const RefractionGeometry>& GetGeometry() const noexcept { return Geometry; }
+        [[nodiscard]] bool Prepare(const std::vector<std::shared_ptr<const RefractionSourceGeometry>>& sources,
+                                   std::string& error);
+        [[nodiscard]] const std::shared_ptr<const RefractionGeometry>& GetGeometry() const noexcept
+        {
+            return Geometry;
+        }
         void Reset() noexcept;
 
-    private:
+      private:
         std::vector<std::shared_ptr<const RefractionSourceGeometry>> Sources;
         std::shared_ptr<const RefractionGeometry> Geometry;
     };
-}
+} // namespace Evans::Renderer

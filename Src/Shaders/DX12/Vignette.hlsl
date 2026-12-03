@@ -9,7 +9,11 @@ Texture2D<float4> SceneColor : register(t0);
 SamplerState LinearClamp : register(s0);
 static const float FalloffStart = 0.2f;
 static const float FalloffEnd = 0.8f;
-struct FullscreenOutput { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct FullscreenOutput
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 FullscreenOutput VSMain(uint id : SV_VertexID)
 {
     FullscreenOutput result;

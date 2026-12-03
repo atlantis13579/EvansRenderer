@@ -22,7 +22,8 @@ layout(set = 0, binding = 0, std140, row_major) uniform ScalableConstants
     vec4 ViewportRadiusBias;
     vec4 ForwardIntensity;
     uvec4 Options;
-} Scalable;
+}
+Scalable;
 layout(set = 0, binding = 1) uniform texture2D DepthInput;
 layout(set = 0, binding = 2) uniform texture2D MaterialNormal;
 layout(set = 0, binding = 3) uniform texture2D AmbientRadiance;
@@ -68,9 +69,15 @@ bool InBounds(ivec2 pixel, ivec2 extent)
 bool UnitDirection(vec3 value, out vec3 direction)
 {
     direction = vec3(0.0);
-    if (!Finite(value)) return false;
+    if (!Finite(value))
+    {
+        return false;
+    }
     float scale = max(max(abs(value.x), abs(value.y)), abs(value.z));
-    if (scale <= 0.0) return false;
+    if (scale <= 0.0)
+    {
+        return false;
+    }
     value /= scale;
     direction = value * inversesqrt(dot(value, value));
     return true;
@@ -79,10 +86,12 @@ bool Unproject(vec2 pixel, float depth, out vec3 position)
 {
     vec2 uv = (pixel + PixelCenter) * Scalable.ViewportRadiusBias.xy;
     // Vulkan geometry flips clip Y; inverse VP uses the canonical top-left image.
-    vec4 world = Scalable.InverseViewProjection *
-        vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+    vec4 world = Scalable.InverseViewProjection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
     position = vec3(0.0);
-    if (abs(world.w) < HomogeneousEpsilon) return false;
+    if (abs(world.w) < HomogeneousEpsilon)
+    {
+        return false;
+    }
     position = world.xyz / world.w;
     return Finite(position);
 }
@@ -104,10 +113,16 @@ bool ReconstructWorld(vec2 pixel, float linearDepth, out vec3 position)
     position = vec3(0.0);
     vec3 nearPosition, interiorPosition;
     if (!ValidLinearDepth(linearDepth) || !Unproject(pixel, NearClipDepth, nearPosition) ||
-        !Unproject(pixel, InteriorClipDepth, interiorPosition)) return false;
+        !Unproject(pixel, InteriorClipDepth, interiorPosition))
+    {
+        return false;
+    }
     vec3 ray = interiorPosition - nearPosition;
     float projection = dot(ray, Scalable.ForwardIntensity.xyz);
-    if (abs(projection) <= RayProjectionEpsilon) return false;
+    if (abs(projection) <= RayProjectionEpsilon)
+    {
+        return false;
+    }
     position = nearPosition + ray * (linearDepth / projection);
     return Finite(position);
 }
@@ -116,7 +131,10 @@ float PrepareDepth(ivec2 pixel)
     float depth = LinearDepthAt(pixel, 0);
     vec3 position, nearPosition;
     if (depth >= ClearHardwareDepth || !Unproject(vec2(pixel), depth, position) ||
-        !Unproject(vec2(pixel), NearClipDepth, nearPosition)) return InvalidLinearDepth;
+        !Unproject(vec2(pixel), NearClipDepth, nearPosition))
+    {
+        return InvalidLinearDepth;
+    }
     float linearDepth = dot(position - nearPosition, Scalable.ForwardIntensity.xyz);
     return isnan(linearDepth) || isinf(linearDepth) ? InvalidLinearDepth : max(linearDepth, 0.0);
 }
@@ -135,7 +153,9 @@ ivec2 RepresentativePixel(ivec2 coordinate, int level)
 {
     // Mirror every reduction decision rather than reconstructing at a mip center.
     for (int childLevel = level - 1; childLevel >= 0; --childLevel)
+    {
         coordinate = RotatedChild(coordinate, textureSize(sampler2D(DepthInput, PointSampler), childLevel));
+    }
     return coordinate;
 }
 bool AxisDerivative(ivec2 pixel, ivec2 axis, float centerDepth, vec3 center, out vec3 derivative)
@@ -148,10 +168,16 @@ bool AxisDerivative(ivec2 pixel, ivec2 axis, float centerDepth, vec3 center, out
     bool beforeValid = ValidLinearDepth(beforeDepth);
     bool afterValid = ValidLinearDepth(afterDepth);
     derivative = vec3(0.0);
-    if (!beforeValid && !afterValid) return false;
+    if (!beforeValid && !afterValid)
+    {
+        return false;
+    }
     bool useBefore = beforeValid && (!afterValid || abs(beforeDepth - centerDepth) <= abs(afterDepth - centerDepth));
     vec3 neighbor;
-    if (!ReconstructWorld(vec2(useBefore ? before : after), useBefore ? beforeDepth : afterDepth, neighbor)) return false;
+    if (!ReconstructWorld(vec2(useBefore ? before : after), useBefore ? beforeDepth : afterDepth, neighbor))
+    {
+        return false;
+    }
     // Both branches retain the canonical right/down orientation.
     return UnitDirection(useBefore ? center - neighbor : neighbor - center, derivative);
 }
@@ -160,10 +186,19 @@ bool GeometricNormal(ivec2 pixel, float depth, vec3 position, out vec3 normal)
     normal = vec3(0.0);
     vec3 right, down;
     if (!AxisDerivative(pixel, ivec2(1, 0), depth, position, right) ||
-        !AxisDerivative(pixel, ivec2(0, 1), depth, position, down)) return false;
+        !AxisDerivative(pixel, ivec2(0, 1), depth, position, down))
+    {
+        return false;
+    }
     vec3 perpendicular = cross(down, right);
-    if (dot(perpendicular, perpendicular) <= SquaredVectorEpsilon || !UnitDirection(perpendicular, normal)) return false;
-    if (dot(normal, -Scalable.ForwardIntensity.xyz) < 0.0) normal = -normal;
+    if (dot(perpendicular, perpendicular) <= SquaredVectorEpsilon || !UnitDirection(perpendicular, normal))
+    {
+        return false;
+    }
+    if (dot(normal, -Scalable.ForwardIntensity.xyz) < 0.0)
+    {
+        normal = -normal;
+    }
     return true;
 }
 
@@ -180,30 +215,50 @@ float EstimateVisibility(ivec2 pixel, float depth, vec3 position, vec3 normal)
         float alpha = (float(index) + PixelCenter) / float(SampleCount);
         float angle = 2.0 * Pi * SpiralTurns * alpha + rotation;
         vec3 adjacent, direction;
-        if (!ReconstructWorld(vec2(pixel) + vec2(cos(angle), sin(angle)), depth, adjacent)) continue;
+        if (!ReconstructWorld(vec2(pixel) + vec2(cos(angle), sin(angle)), depth, adjacent))
+        {
+            continue;
+        }
         vec3 delta = adjacent - position;
         delta -= Scalable.ForwardIntensity.xyz * dot(delta, Scalable.ForwardIntensity.xyz);
-        if (!UnitDirection(delta, direction)) continue;
+        if (!UnitDirection(delta, direction))
+        {
+            continue;
+        }
         vec4 endpoint = Scalable.ViewProjection * vec4(position + radius * direction, 1.0);
-        if (endpoint.w <= HomogeneousEpsilon || any(isnan(endpoint)) || any(isinf(endpoint))) continue;
+        if (endpoint.w <= HomogeneousEpsilon || any(isnan(endpoint)) || any(isinf(endpoint)))
+        {
+            continue;
+        }
         vec2 ndc = endpoint.xy / endpoint.w;
         vec2 uv = vec2(ndc.x * PixelCenter + PixelCenter, PixelCenter - ndc.y * PixelCenter);
         vec2 tapOffset = ((uv - centerUv) / Scalable.ViewportRadiusBias.xy) * alpha;
         vec2 snapped = floor(vec2(pixel) + tapOffset + PixelCenter);
-        if (any(isnan(snapped)) || any(lessThan(snapped, vec2(0.0))) ||
-            any(greaterThanEqual(snapped, vec2(extent)))) continue;
+        if (any(isnan(snapped)) || any(lessThan(snapped, vec2(0.0))) || any(greaterThanEqual(snapped, vec2(extent))))
+        {
+            continue;
+        }
         float pixelRadius = length(tapOffset);
         int level = int(clamp(floor(log2(max(pixelRadius, 1.0) / MipRadiusIncrement)), 0.0, float(Scalable.Options.z)));
         ivec2 mipExtent = textureSize(sampler2D(DepthInput, PointSampler), level);
         ivec2 coordinate = clamp(ivec2(snapped) >> level, ivec2(0), mipExtent - 1);
         float sampleDepth = LinearDepthAt(coordinate, level);
-        if (!ValidLinearDepth(sampleDepth)) continue;
+        if (!ValidLinearDepth(sampleDepth))
+        {
+            continue;
+        }
         ivec2 representative = RepresentativePixel(coordinate, level);
         vec3 samplePosition;
-        if (!ReconstructWorld(vec2(representative), sampleDepth, samplePosition)) continue;
+        if (!ReconstructWorld(vec2(representative), sampleDepth, samplePosition))
+        {
+            continue;
+        }
         vec3 displacement = samplePosition - position;
         float distanceSquared = dot(displacement, displacement);
-        if (distanceSquared >= radiusSquared) continue;
+        if (distanceSquared >= radiusSquared)
+        {
+            continue;
+        }
         float falloff = max(1.0 - distanceSquared / radiusSquared, 0.0);
         float aboveTangent = max(dot(displacement, normal) - Scalable.ViewportRadiusBias.w, 0.0);
         sum += falloff * falloff * falloff * aboveTangent / (distanceSquared + EpsilonSquared);
@@ -221,7 +276,10 @@ float FilterVisibility(ivec2 pixel, float depth)
     {
         ivec2 neighbor = clamp(pixel + offset * axis, ivec2(0), extent - 1);
         float neighborDepth = LinearDepthAt(neighbor, 0);
-        if (!ValidLinearDepth(neighborDepth) || !IsLit(neighbor)) continue;
+        if (!ValidLinearDepth(neighborDepth) || !IsLit(neighbor))
+        {
+            continue;
+        }
         float spatialDistance = float(offset) / SpatialSigma;
         float depthDistance = (neighborDepth - depth) / depthSigma;
         float weight = exp(-PixelCenter * (spatialDistance * spatialDistance + depthDistance * depthDistance));
@@ -254,7 +312,8 @@ void main()
     bool valid = ValidLinearDepth(depth) && IsLit(pixel);
     if (Scalable.Options.x == CompositePass)
     {
-        float visibility = valid ? clamp(texelFetch(sampler2D(PreviousVisibility, PointSampler), pixel, 0).r, 0.0, 1.0) : 1.0;
+        float visibility =
+            valid ? clamp(texelFetch(sampler2D(PreviousVisibility, PointSampler), pixel, 0).r, 0.0, 1.0) : 1.0;
         vec3 ambient = texelFetch(sampler2D(AmbientRadiance, PointSampler), pixel, 0).rgb;
         OutValue = vec4(ambient * (1.0 - visibility), 0.0);
         return;
@@ -266,9 +325,14 @@ void main()
         {
             vec3 position, normal;
             if (ReconstructWorld(vec2(pixel), depth, position) && GeometricNormal(pixel, depth, position, normal))
+            {
                 visibility = EstimateVisibility(pixel, depth, position, normal);
+            }
         }
-        else visibility = FilterVisibility(pixel, depth);
+        else
+        {
+            visibility = FilterVisibility(pixel, depth);
+        }
     }
     OutValue = vec4(visibility, visibility, visibility, 1.0);
 }

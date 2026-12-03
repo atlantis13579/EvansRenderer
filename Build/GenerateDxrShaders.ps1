@@ -70,25 +70,7 @@ $temporaryRoot = Join-Path ([System.IO.Path]::GetTempPath()) (
 [void](New-Item -ItemType Directory -Path $temporaryRoot)
 
 try {
-    $dxrCppPath = Join-Path $repositoryRoot 'Src\Renderer\DX12\DxrRayTracingRHI.cpp'
-    $dxrCpp = [System.IO.File]::ReadAllText($dxrCppPath)
-    $dxrPattern = 'constexpr const char\* DxrShaderSource = R"DXR\(\r?\n(?<shader>.*?)\r?\n\)DXR";'
-    $dxrMatch = [regex]::Match(
-        $dxrCpp,
-        $dxrPattern,
-        [System.Text.RegularExpressions.RegexOptions]::Singleline)
-    if (-not $dxrMatch.Success) {
-        throw 'Could not extract DxrShaderSource from Renderer/DX12/DxrRayTracingRHI.cpp.'
-    }
-    $dxrShader = [regex]::Replace(
-        $dxrMatch.Groups['shader'].Value,
-        '\r?\n\)DXR"\s*R"DXR\(\r?\n',
-        $newline)
-    $dxrSourcePath = Join-Path $temporaryRoot 'DxrShader.hlsl'
-    [System.IO.File]::WriteAllText(
-        $dxrSourcePath,
-        $dxrShader + $newline,
-        $utf8WithoutBom)
+    $dxrSourcePath = Join-Path $repositoryRoot 'Src\Shaders\DX12\DxrTransport.hlsl'
     $dxrBinaryPath = Join-Path $temporaryRoot 'DxrShader.dxil'
     Invoke-Compiler $resolvedDxc @(
         '-T', 'lib_6_3',

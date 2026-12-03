@@ -6,15 +6,21 @@ layout(location = 0) out vec2 UV;
 void main()
 {
     const float FullscreenExtent = 3.0;
-    vec2 point = gl_VertexIndex == 0 ? vec2(-1.0) :
-        gl_VertexIndex == 1 ? vec2(FullscreenExtent, -1.0) : vec2(-1.0, FullscreenExtent);
+    vec2 point = gl_VertexIndex == 0   ? vec2(-1.0)
+                 : gl_VertexIndex == 1 ? vec2(FullscreenExtent, -1.0)
+                                       : vec2(-1.0, FullscreenExtent);
     UV = point * 0.5 + 0.5;
     gl_Position = vec4(point, 0.0, 1.0);
 }
 #else
 layout(location = 0) in vec2 UV;
 layout(set = 0, binding = 0, std140) uniform HdrConstants
-{ vec4 InverseSourceExtentBloom; vec4 GradeExposure; uvec4 PassToneMapping; } Hdr;
+{
+    vec4 InverseSourceExtentBloom;
+    vec4 GradeExposure;
+    uvec4 PassToneMapping;
+}
+Hdr;
 layout(set = 0, binding = 2) uniform texture2D SceneImage;
 layout(set = 0, binding = 5) uniform sampler LinearSampler;
 layout(location = 0) out vec4 Color;

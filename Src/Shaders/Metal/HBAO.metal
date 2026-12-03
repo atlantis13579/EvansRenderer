@@ -32,12 +32,16 @@ struct HorizonUniforms
     float4 ForwardIntensity;
     uint4 Options;
 };
-struct HorizonVertex { float4 Position [[position]]; };
+struct HorizonVertex
+{
+    float4 Position [[position]];
+};
 vertex HorizonVertex HBAOVertexMain(uint vertexId [[vertex_id]])
 {
     const float FullscreenExtent = 3.0;
-    float2 corner = vertexId == 0 ? float2(-1.0) :
-        vertexId == 1 ? float2(FullscreenExtent, -1.0) : float2(-1.0, FullscreenExtent);
+    float2 corner = vertexId == 0   ? float2(-1.0)
+                    : vertexId == 1 ? float2(FullscreenExtent, -1.0)
+                                    : float2(-1.0, FullscreenExtent);
     return {float4(corner, 0.0, 1.0)};
 }
 
@@ -49,30 +53,34 @@ float4 MultiplyRows(constant float4* rows, float4 value)
 bool Reconstruct(float2 pixel, float depth, constant HorizonUniforms& uniforms, thread float3& position)
 {
     float2 uv = (pixel + 0.5) * uniforms.ViewportRadiusBias.xy;
-    float4 world = MultiplyRows(uniforms.InverseViewProjection,
-        float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0));
+    float4 world = MultiplyRows(uniforms.InverseViewProjection, float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0));
     position = float3(0.0);
-    if (abs(world.w) < HomogeneousEpsilon) return false;
+    if (abs(world.w) < HomogeneousEpsilon)
+    {
+        return false;
+    }
     position = world.xyz / world.w;
     return all(isfinite(position));
 }
 
-bool ReadSurface(uint2 pixel, constant HorizonUniforms& uniforms,
-    depth2d<float, access::read> depthImage, texture2d<float, access::read> normalImage,
-    thread float3& position, thread float3& normal)
+bool ReadSurface(uint2 pixel, constant HorizonUniforms& uniforms, depth2d<float, access::read> depthImage,
+                 texture2d<float, access::read> normalImage, thread float3& position, thread float3& normal)
 {
     float depth = depthImage.read(pixel);
     float4 materialNormal = normalImage.read(pixel);
     float squaredLength = dot(materialNormal.xyz, materialNormal.xyz);
     position = float3(0.0);
     normal = float3(0.0, 1.0, 0.0);
-    if (depth >= 1.0 || materialNormal.w < 0.0 || squaredLength <= SquaredLengthEpsilon) return false;
+    if (depth >= 1.0 || materialNormal.w < 0.0 || squaredLength <= SquaredLengthEpsilon)
+    {
+        return false;
+    }
     normal = materialNormal.xyz * rsqrt(squaredLength);
     return Reconstruct(float2(pixel), depth, uniforms, position);
 }
 
-float EstimateHorizonVisibility(uint2 pixel, float3 center, float3 normal,
-    constant HorizonUniforms& uniforms, depth2d<float, access::read> depthImage)
+float EstimateHorizonVisibility(uint2 pixel, float3 center, float3 normal, constant HorizonUniforms& uniforms,
+                                depth2d<float, access::read> depthImage)
 {
     int2 extent(depthImage.get_width(), depthImage.get_height());
     // Metal raster coordinates already use the canonical top-left pixel origin.
@@ -87,19 +95,31 @@ float EstimateHorizonVisibility(uint2 pixel, float3 center, float3 normal,
         float angle = rotation + 2.0 * Pi * float(directionIndex) / float(DirectionCount);
         float2 imageDirection(cos(angle), sin(angle));
         float3 neighborOnDepthPlane;
-        if (!Reconstruct(float2(pixel) + imageDirection, depth, uniforms, neighborOnDepthPlane)) continue;
+        if (!Reconstruct(float2(pixel) + imageDirection, depth, uniforms, neighborOnDepthPlane))
+        {
+            continue;
+        }
         float3 lateralDirection = neighborOnDepthPlane - center;
         lateralDirection -= towardViewer * dot(lateralDirection, towardViewer);
         float lateralSquared = dot(lateralDirection, lateralDirection);
-        if (lateralSquared <= SquaredLengthEpsilon) continue;
+        if (lateralSquared <= SquaredLengthEpsilon)
+        {
+            continue;
+        }
         lateralDirection *= rsqrt(lateralSquared);
         // Projecting a world-radius endpoint handles perspective and aspect ratio.
         float4 endpoint = MultiplyRows(uniforms.ViewProjection, float4(center + radius * lateralDirection, 1.0));
-        if (!all(isfinite(endpoint)) || endpoint.w <= HomogeneousEpsilon) continue;
+        if (!all(isfinite(endpoint)) || endpoint.w <= HomogeneousEpsilon)
+        {
+            continue;
+        }
         float2 endpointNdc = endpoint.xy / endpoint.w;
         float2 endpointUV(endpointNdc.x * 0.5 + 0.5, 0.5 - endpointNdc.y * 0.5);
         float2 marchOffset = endpointUV * float2(extent) - (float2(pixel) + 0.5);
-        if (!all(isfinite(marchOffset))) continue;
+        if (!all(isfinite(marchOffset)))
+        {
+            continue;
+        }
         float highestHorizon = 0.0;
         int2 previousPixel = int2(pixel);
         for (int stepIndex = 1; stepIndex <= StepsPerDirection; ++stepIndex)
@@ -107,25 +127,46 @@ float EstimateHorizonVisibility(uint2 pixel, float3 center, float3 normal,
             float fraction = float(stepIndex) / float(StepsPerDirection);
             float2 snapped = floor(float2(pixel) + marchOffset * fraction + 0.5);
             // Reject offscreen floating coordinates before converting to integer texels.
-            if (any(snapped < 0.0) || any(snapped >= float2(extent))) continue;
+            if (any(snapped < 0.0) || any(snapped >= float2(extent)))
+            {
+                continue;
+            }
             int2 samplePixel = int2(snapped);
-            if (all(samplePixel == previousPixel)) continue;
+            if (all(samplePixel == previousPixel))
+            {
+                continue;
+            }
             previousPixel = samplePixel;
-            if (all(samplePixel == int2(pixel))) continue;
+            if (all(samplePixel == int2(pixel)))
+            {
+                continue;
+            }
             float sampleDepth = depthImage.read(uint2(samplePixel));
-            if (sampleDepth >= 1.0) continue;
+            if (sampleDepth >= 1.0)
+            {
+                continue;
+            }
             float3 samplePosition;
-            if (!Reconstruct(float2(samplePixel), sampleDepth, uniforms, samplePosition)) continue;
+            if (!Reconstruct(float2(samplePixel), sampleDepth, uniforms, samplePosition))
+            {
+                continue;
+            }
             float3 displacement = samplePosition - center;
             float distanceSquared = dot(displacement, displacement);
-            if (distanceSquared <= SquaredLengthEpsilon || distanceSquared >= radiusSquared) continue;
+            if (distanceSquared <= SquaredLengthEpsilon || distanceSquared >= radiusSquared)
+            {
+                continue;
+            }
             float height = dot(displacement, towardViewer);
             float3 snappedLateral = displacement - towardViewer * height;
             float snappedSquared = dot(snappedLateral, snappedLateral);
-            if (snappedSquared <= SquaredLengthEpsilon) continue;
+            if (snappedSquared <= SquaredLengthEpsilon)
+            {
+                continue;
+            }
             snappedLateral *= rsqrt(snappedSquared);
-            float tangentAngle = atan2(-dot(normal, snappedLateral),
-                max(dot(normal, towardViewer), TangentDenominatorEpsilon));
+            float tangentAngle =
+                atan2(-dot(normal, snappedLateral), max(dot(normal, towardViewer), TangentDenominatorEpsilon));
             float tangentWithBias = clamp(tangentAngle + uniforms.ViewportRadiusBias.w, -Pi * 0.5, Pi * 0.5);
             float sineHorizon = clamp(height * rsqrt(distanceSquared), -1.0, 1.0);
             float correctedHorizon = max(sineHorizon - sin(tangentWithBias), 0.0);
@@ -138,8 +179,8 @@ float EstimateHorizonVisibility(uint2 pixel, float3 center, float3 normal,
 }
 
 float BilateralVisibility(uint2 pixel, float3 center, float3 normal, constant HorizonUniforms& uniforms,
-    depth2d<float, access::read> depthImage, texture2d<float, access::read> normalImage,
-    texture2d<float, access::read> previousVisibility)
+                          depth2d<float, access::read> depthImage, texture2d<float, access::read> normalImage,
+                          texture2d<float, access::read> previousVisibility)
 {
     int2 extent(depthImage.get_width(), depthImage.get_height());
     int2 direction = uniforms.Options.x == HorizontalFilterPass ? int2(1, 0) : int2(0, 1);
@@ -150,9 +191,13 @@ float BilateralVisibility(uint2 pixel, float3 center, float3 normal, constant Ho
     {
         uint2 neighbor = uint2(clamp(int2(pixel) + direction * offset, int2(0), extent - 1));
         float3 neighborPosition, neighborNormal;
-        if (!ReadSurface(neighbor, uniforms, depthImage, normalImage, neighborPosition, neighborNormal)) continue;
+        if (!ReadSurface(neighbor, uniforms, depthImage, normalImage, neighborPosition, neighborNormal))
+        {
+            continue;
+        }
         float depthDelta = dot(neighborPosition - center, uniforms.ForwardIntensity.xyz);
-        float spatialWeight = exp(-float(offset * offset) / (2.0 * SpatialStandardDeviation * SpatialStandardDeviation));
+        float spatialWeight =
+            exp(-float(offset * offset) / (2.0 * SpatialStandardDeviation * SpatialStandardDeviation));
         float depthWeight = exp(-depthDelta * depthDelta / (2.0 * depthSigma * depthSigma));
         float normalWeight = pow(saturate(dot(normal, neighborNormal)), NormalWeightExponent);
         float weight = spatialWeight * depthWeight * normalWeight;
@@ -162,15 +207,17 @@ float BilateralVisibility(uint2 pixel, float3 center, float3 normal, constant Ho
     return totalWeight > MinimumFilterWeight ? saturate(weightedVisibility / totalWeight) : 1.0;
 }
 
-fragment float4 HBAOFragmentMain(HorizonVertex input [[stage_in]],
-    constant HorizonUniforms& uniforms [[buffer(0)]], depth2d<float, access::read> opaqueDepth [[texture(0)]],
-    texture2d<float, access::read> normalRoughness [[texture(1)]],
-    texture2d<float, access::read> ambientMetallic [[texture(2)]],
-    texture2d<float, access::read> previousAO [[texture(3)]])
+fragment float4 HBAOFragmentMain(HorizonVertex input [[stage_in]], constant HorizonUniforms& uniforms [[buffer(0)]],
+                                 depth2d<float, access::read> opaqueDepth [[texture(0)]],
+                                 texture2d<float, access::read> normalRoughness [[texture(1)]],
+                                 texture2d<float, access::read> ambientMetallic [[texture(2)]],
+                                 texture2d<float, access::read> previousAO [[texture(3)]])
 {
     // Preserve zero intensity exactly through all half-float stages.
     if (uniforms.ForwardIntensity.w <= 0.0)
+    {
         return uniforms.Options.x == CompositePass ? float4(0.0) : float4(1.0, 0.0, 0.0, 1.0);
+    }
     uint2 pixel = uint2(input.Position.xy);
     float3 position, normal;
     bool valid = ReadSurface(pixel, uniforms, opaqueDepth, normalRoughness, position, normal);
@@ -181,11 +228,15 @@ fragment float4 HBAOFragmentMain(HorizonVertex input [[stage_in]],
     }
     if (uniforms.Options.x == HorizontalFilterPass || uniforms.Options.x == VerticalFilterPass)
     {
-        float visibility = valid ? BilateralVisibility(pixel, position, normal, uniforms, opaqueDepth,
-            normalRoughness, previousAO) : 1.0;
+        float visibility =
+            valid ? BilateralVisibility(pixel, position, normal, uniforms, opaqueDepth, normalRoughness, previousAO)
+                  : 1.0;
         return float4(visibility, 0.0, 0.0, 1.0);
     }
-    if (!valid) return float4(0.0);
+    if (!valid)
+    {
+        return float4(0.0);
+    }
     float visibility = saturate(previousAO.read(pixel).r);
     float3 ambient = max(ambientMetallic.read(pixel).rgb, 0.0);
     // The native RGB-only reverse-subtract blend preserves direct light and alpha.

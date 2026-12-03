@@ -8,8 +8,9 @@
 void main()
 {
     const float FullscreenTriangleExtent = 3.0;
-    vec2 corner = gl_VertexIndex == 0 ? vec2(-1.0) : gl_VertexIndex == 1 ?
-        vec2(FullscreenTriangleExtent, -1.0) : vec2(-1.0, FullscreenTriangleExtent);
+    vec2 corner = gl_VertexIndex == 0   ? vec2(-1.0)
+                  : gl_VertexIndex == 1 ? vec2(FullscreenTriangleExtent, -1.0)
+                                        : vec2(-1.0, FullscreenTriangleExtent);
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
@@ -20,7 +21,8 @@ layout(set = 0, binding = 0, std140, row_major) uniform FogParameters
     vec4 AmbientSource;
     vec4 ViewAndGrid;
     uvec4 StageSlicesSamplesEnabled;
-} Fog;
+}
+Fog;
 layout(set = 0, binding = 1) uniform sampler2D SceneRadiance;
 layout(set = 0, binding = 2) uniform sampler2D SceneDepth;
 layout(set = 0, binding = 3) uniform sampler2D CumulativeMedium;
@@ -50,7 +52,7 @@ vec4 IntegratePrefix(ivec2 texel)
     vec3 ray = PositionOnRay(uv, 1.0) - origin;
     float rayLength = max(length(ray), MinimumRayLength);
     float segmentLength = min(rayLength, Fog.DensityHeightRange.w) /
-        float(Fog.StageSlicesSamplesEnabled.y * Fog.StageSlicesSamplesEnabled.z);
+                          float(Fog.StageSlicesSamplesEnabled.y * Fog.StageSlicesSamplesEnabled.z);
     float heightStep = ray.y * segmentLength / rayLength;
     float opticalDepth = 0.0;
     uint sampleCount = boundary * Fog.StageSlicesSamplesEnabled.z;
@@ -66,7 +68,10 @@ vec4 IntegratePrefix(ivec2 texel)
 }
 vec4 ReadPrefix(vec2 uv, uint boundary)
 {
-    if (boundary == 0u) return IdentityMedium;
+    if (boundary == 0u)
+    {
+        return IdentityMedium;
+    }
     vec2 border = SampleMidpoint / Fog.ViewAndGrid.zw;
     vec2 localUV = clamp(uv, border, 1.0 - border);
     localUV.x = (float(boundary - 1u) + localUV.x) / float(Fog.StageSlicesSamplesEnabled.y);

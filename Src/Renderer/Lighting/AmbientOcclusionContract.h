@@ -1,4 +1,5 @@
 #pragma once
+#include <type_traits>
 
 #include "Renderer/Pipelines/DeferredContract.h"
 #include <algorithm>
@@ -56,28 +57,38 @@ namespace Evans::Renderer
         Matrix4 ViewProjection;
         Matrix4 InverseViewProjection;
         Float4 ViewportRadiusBias; // inverse width/height, world radius, world bias or HBAO angle radians
-        Float4 ForwardIntensity; // normalized world camera forward, AO strength
-        ShaderUInt4 Options; // pass kind, destination depth mip, maximum depth mip, reserved
+        Float4 ForwardIntensity;   // normalized world camera forward, AO strength
+        ShaderUInt4 Options;       // pass kind, destination depth mip, maximum depth mip, reserved
     };
     static_assert(sizeof(AmbientOcclusionConstants) == 176, "AO native uniform layout changed");
     static_assert(offsetof(AmbientOcclusionConstants, Options) == 160, "AO options offset changed");
 
     inline bool BuildAmbientOcclusionConstants(const AmbientOcclusionDesc& desc,
-        const Techniques::AmbientOcclusionSettings& requested, int width, int height,
-        Techniques::AmbientOcclusionPassKind pass, AmbientOcclusionConstants& output)
+                                               const Techniques::AmbientOcclusionSettings& requested, int width,
+                                               int height, Techniques::AmbientOcclusionPassKind pass,
+                                               AmbientOcclusionConstants& output)
     {
-        if (width <= 0 || height <= 0) return false;
+        if (width <= 0 || height <= 0)
+        {
+            return false;
+        }
         DeferredLightingDesc camera;
         camera.ViewProjection = desc.ViewProjection;
         DeferredConstants inverse;
-        if (!BuildDeferredConstants(camera, false, {}, inverse)) return false;
-        const auto& values = inverse.InverseViewProjection.Values;
+        if (!BuildDeferredConstants(camera, false, {}, inverse))
+        {
+            return false;
+        }
+        const std::array<float, 16>& values = inverse.InverseViewProjection.Values;
         constexpr float HomogeneousEpsilon = 1.0e-7f;
         constexpr float InteriorClipDepth = 0.5f;
         const float nearW = values[15];
         // An interior clip-depth point also supports an infinite far plane.
         const float interiorW = values[14] * InteriorClipDepth + values[15];
-        if (std::abs(nearW) < HomogeneousEpsilon || std::abs(interiorW) < HomogeneousEpsilon) return false;
+        if (std::abs(nearW) < HomogeneousEpsilon || std::abs(interiorW) < HomogeneousEpsilon)
+        {
+            return false;
+        }
         Float3 forward;
         forward.X = (values[2] * InteriorClipDepth + values[3]) / interiorW - values[3] / nearW;
         forward.Y = (values[6] * InteriorClipDepth + values[7]) / interiorW - values[7] / nearW;
@@ -90,46 +101,66 @@ namespace Evans::Renderer
             // perpendicular to the near plane for an off-axis projection.
             const float horizontalW = values[12] + values[15];
             const float verticalW = values[13] + values[15];
-            if (std::abs(horizontalW) < HomogeneousEpsilon || std::abs(verticalW) < HomogeneousEpsilon) return false;
+            if (std::abs(horizontalW) < HomogeneousEpsilon || std::abs(verticalW) < HomogeneousEpsilon)
+            {
+                return false;
+            }
             Float3 horizontal = {(values[0] + values[3]) / horizontalW - values[3] / nearW,
-                (values[4] + values[7]) / horizontalW - values[7] / nearW,
-                (values[8] + values[11]) / horizontalW - values[11] / nearW};
+                                 (values[4] + values[7]) / horizontalW - values[7] / nearW,
+                                 (values[8] + values[11]) / horizontalW - values[11] / nearW};
             Float3 vertical = {(values[1] + values[3]) / verticalW - values[3] / nearW,
-                (values[5] + values[7]) / verticalW - values[7] / nearW,
-                (values[9] + values[11]) / verticalW - values[11] / nearW};
+                               (values[5] + values[7]) / verticalW - values[7] / nearW,
+                               (values[9] + values[11]) / verticalW - values[11] / nearW};
             // Normalize before the cross product: its length must measure an
             // angle, not near-plane area. Scaling first also avoids underflow.
-            const auto normalizeTangent = [](Float3& tangent)
+            const std::add_pointer_t<bool(Evans::Renderer::Float3&)> normalizeTangent = [](Float3& tangent)
             {
-                if (!std::isfinite(tangent.X) || !std::isfinite(tangent.Y) || !std::isfinite(tangent.Z)) return false;
+                if (!std::isfinite(tangent.X) || !std::isfinite(tangent.Y) || !std::isfinite(tangent.Z))
+                {
+                    return false;
+                }
                 const float scale = std::max({std::abs(tangent.X), std::abs(tangent.Y), std::abs(tangent.Z)});
-                if (scale <= 0.0f) return false;
+                if (scale <= 0.0f)
+                {
+                    return false;
+                }
                 tangent = {tangent.X / scale, tangent.Y / scale, tangent.Z / scale};
                 const float length = std::sqrt(tangent.X * tangent.X + tangent.Y * tangent.Y + tangent.Z * tangent.Z);
                 tangent = {tangent.X / length, tangent.Y / length, tangent.Z / length};
                 return true;
             };
-            if (!normalizeTangent(horizontal) || !normalizeTangent(vertical)) return false;
+            if (!normalizeTangent(horizontal) || !normalizeTangent(vertical))
+            {
+                return false;
+            }
             Float3 axis = {horizontal.Y * vertical.Z - horizontal.Z * vertical.Y,
-                horizontal.Z * vertical.X - horizontal.X * vertical.Z,
-                horizontal.X * vertical.Y - horizontal.Y * vertical.X};
+                           horizontal.Z * vertical.X - horizontal.X * vertical.Z,
+                           horizontal.X * vertical.Y - horizontal.Y * vertical.X};
             const float orientation = axis.X * forward.X + axis.Y * forward.Y + axis.Z * forward.Z;
-            if (orientation < 0.0f) axis = {-axis.X, -axis.Y, -axis.Z};
+            if (orientation < 0.0f)
+            {
+                axis = {-axis.X, -axis.Y, -axis.Z};
+            }
             forward = axis;
         }
         const float squared = forward.X * forward.X + forward.Y * forward.Y + forward.Z * forward.Z;
-        if (!std::isfinite(squared) || squared <= HomogeneousEpsilon * HomogeneousEpsilon) return false;
+        if (!std::isfinite(squared) || squared <= HomogeneousEpsilon * HomogeneousEpsilon)
+        {
+            return false;
+        }
         const float inverseLength = 1.0f / std::sqrt(squared);
-        const auto settings = Techniques::SanitizeAmbientOcclusionSettings(requested);
+        const Evans::Techniques::AmbientOcclusionSettings settings =
+            Techniques::SanitizeAmbientOcclusionSettings(requested);
         output.ViewProjection = desc.ViewProjection;
         output.InverseViewProjection = inverse.InverseViewProjection;
         constexpr float DegreesToRadians = 3.14159265358979323846f / 180.0f;
         const float bias = settings.Mode == Techniques::AmbientOcclusionMode::HBAO
-            ? settings.HorizonAngleBiasDegrees * DegreesToRadians : settings.Bias;
+                               ? settings.HorizonAngleBiasDegrees * DegreesToRadians
+                               : settings.Bias;
         output.ViewportRadiusBias = {1.0f / width, 1.0f / height, settings.Radius, bias};
-        output.ForwardIntensity = {forward.X * inverseLength, forward.Y * inverseLength,
-            forward.Z * inverseLength, settings.Intensity};
+        output.ForwardIntensity = {forward.X * inverseLength, forward.Y * inverseLength, forward.Z * inverseLength,
+                                   settings.Intensity};
         output.Options = {static_cast<std::uint32_t>(pass), 0, 0, 0};
         return true;
     }
-}
+} // namespace Evans::Renderer

@@ -10,7 +10,9 @@ out vec2 UV;
 void main()
 {
     const float OversizedCorner = 3.0;
-    vec2 point = gl_VertexID == 0 ? vec2(-1.0) : gl_VertexID == 1 ? vec2(OversizedCorner, -1.0) : vec2(-1.0, OversizedCorner);
+    vec2 point = gl_VertexID == 0   ? vec2(-1.0)
+                 : gl_VertexID == 1 ? vec2(OversizedCorner, -1.0)
+                                    : vec2(-1.0, OversizedCorner);
     gl_Position = vec4(point, 0.0, 1.0);
     UV = point * 0.5 + 0.5;
 }
@@ -29,7 +31,8 @@ const float SafeDivisor = 0.000001;
 const vec3 Luminance = vec3(0.2126, 0.7152, 0.0722);
 const int GhostCount = 4;
 const float Scales[GhostCount] = float[GhostCount](-1.0, -0.5, 0.5, 1.5);
-const vec3 Tints[GhostCount] = vec3[GhostCount](vec3(1.0, 0.65, 0.35), vec3(0.4, 0.75, 1.0), vec3(0.65, 1.0, 0.5), vec3(1.0, 0.4, 0.65));
+const vec3 Tints[GhostCount] =
+    vec3[GhostCount](vec3(1.0, 0.65, 0.35), vec3(0.4, 0.75, 1.0), vec3(0.65, 1.0, 0.5), vec3(1.0, 0.4, 0.65));
 const float EdgeWidth = 0.05, HaloWidth = 0.08, HaloWeight = 0.5;
 const int KernelRadius = 2;
 const float Kernel[3] = float[3](0.375, 0.25, 0.0625); // [1,4,6,4,1]/16.
@@ -56,8 +59,12 @@ void main()
     {
         vec3 bright = vec3(0.0);
         for (int y = 0; y < 2; ++y)
+        {
             for (int x = 0; x < 2; ++x)
+            {
                 bright += Bright(UV + (vec2(x, y) - 0.5) * InverseSourceExtentBloom.xy);
+            }
+        }
         const float BoxWeight = 0.25;
         OutColor = vec4(min(bright * BoxWeight, MaximumHalfRadiance), 0.0);
     }
@@ -66,7 +73,10 @@ void main()
         vec2 offset = UV - 0.5;
         vec3 features = vec3(0.0);
         for (int ghost = 0; ghost < GhostCount; ++ghost)
-            features += Feature(0.5 + offset / (Scales[ghost] * FlareThresholdIntensitySpacingRadius.z)) * Tints[ghost] / float(GhostCount);
+        {
+            features += Feature(0.5 + offset / (Scales[ghost] * FlareThresholdIntensitySpacingRadius.z)) *
+                        Tints[ghost] / float(GhostCount);
+        }
         vec2 metric = offset * vec2(FlareAspect.x, 1.0);
         float distanceToCenter = length(metric);
         float radius = FlareThresholdIntensitySpacingRadius.w;
@@ -81,16 +91,23 @@ void main()
     }
     else if (PassToneMapping.x == BlurXStage || PassToneMapping.x == BlurYStage)
     {
-        vec2 stepUV = PassToneMapping.x == BlurXStage ? vec2(InverseSourceExtentBloom.x, 0.0) : vec2(0.0, InverseSourceExtentBloom.y);
+        vec2 stepUV = PassToneMapping.x == BlurXStage ? vec2(InverseSourceExtentBloom.x, 0.0)
+                                                      : vec2(0.0, InverseSourceExtentBloom.y);
         vec3 filtered = ReadClamped(SceneColor, UV).rgb * Kernel[0];
         for (int offset = 1; offset <= KernelRadius; ++offset)
-            filtered += (ReadClamped(SceneColor, UV + float(offset) * stepUV).rgb + ReadClamped(SceneColor, UV - float(offset) * stepUV).rgb) * Kernel[offset];
+        {
+            filtered += (ReadClamped(SceneColor, UV + float(offset) * stepUV).rgb +
+                         ReadClamped(SceneColor, UV - float(offset) * stepUV).rgb) *
+                        Kernel[offset];
+        }
         OutColor = vec4(min(filtered, MaximumHalfRadiance), 0.0);
     }
     else
     {
         vec4 scene = ReadClamped(SceneColor, UV);
-        OutColor = vec4(min(scene.rgb + ReadClamped(BloomColor, UV).rgb * FlareThresholdIntensitySpacingRadius.y, MaximumHalfRadiance), scene.a);
+        OutColor = vec4(min(scene.rgb + ReadClamped(BloomColor, UV).rgb * FlareThresholdIntensitySpacingRadius.y,
+                            MaximumHalfRadiance),
+                        scene.a);
     }
 }
 #endif

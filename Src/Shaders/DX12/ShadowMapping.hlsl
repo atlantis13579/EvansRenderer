@@ -1,3 +1,6 @@
+
+#include "TextureSampling.hlsli"
+
 // DX12 owns this light-depth program independently of DX11 and surface shading.
 // Shadow mapping stores the nearest light-space surface in D32, then compares
 // receiver depth during lighting (Williams, SIGGRAPH 1978,
@@ -51,16 +54,27 @@ DepthOutput VSMain(DepthInput input)
 void PSMain(DepthOutput input)
 {
     float opacity = input.VertexAlpha * MaterialParameters.y;
-    if (TextureFlags.x != 0u) opacity *= DiffuseImage.Sample(MaterialSampler, input.MaterialUV).a;
-    if (TextureFlags.z != 0u) opacity *= OpacityImage.Sample(MaterialSampler, input.MaterialUV).r;
+    if (TextureFlags.x != 0u)
+    {
+        opacity *= EVSample(DiffuseImage, MaterialSampler, input.MaterialUV, TextureFlags.x).a;
+    }
+    if (TextureFlags.z != 0u)
+    {
+        opacity *= EVSample(OpacityImage, MaterialSampler, input.MaterialUV, TextureFlags.z).r;
+    }
     opacity = saturate(opacity);
     if (MaterialParameters.z > 0.0f)
+    {
         clip(opacity - MaterialParameters.z);
+    }
     else if (RenderParameters.w > FlagThreshold)
     {
         // Deterministic per-texel coverage approximates scalar transmission.
         // Zero opacity must reject even at a texel whose noise threshold is zero.
         float noise = frac(InterleavedScale * frac(dot(floor(input.ClipPosition.xy), InterleavedDirection)));
-        if (opacity <= 0.0f || opacity < noise) discard;
+        if (opacity <= 0.0f || opacity < noise)
+        {
+            discard;
+        }
     }
 }

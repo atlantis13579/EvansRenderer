@@ -48,7 +48,10 @@ static const float MinimumFilterWeight = 1.0e-7f;
 static const float2 HashPixelVector = float2(0.06711056f, 0.00583715f);
 static const float HashMultiplier = 52.9829189f;
 
-struct FullscreenVertex { float4 Position : SV_POSITION; };
+struct FullscreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 FullscreenVertex VSMain(uint id : SV_VertexID)
 {
     float2 coordinate = float2((id << 1u) & 2u, id & 2u);
@@ -59,9 +62,15 @@ FullscreenVertex VSMain(uint id : SV_VertexID)
 
 bool MakeUnit(inout float3 direction)
 {
-    if (!all(isfinite(direction))) return false;
+    if (!all(isfinite(direction)))
+    {
+        return false;
+    }
     float largestComponent = max(abs(direction.x), max(abs(direction.y), abs(direction.z)));
-    if (largestComponent <= 0.0f) return false;
+    if (largestComponent <= 0.0f)
+    {
+        return false;
+    }
     direction /= largestComponent;
     direction *= rsqrt(dot(direction, direction));
     return true;
@@ -70,10 +79,13 @@ bool MakeUnit(inout float3 direction)
 bool WorldFromPixel(float2 texel, float depth, out float3 world)
 {
     float2 uv = (texel + PixelCenter) * InverseExtentRadiusBias.xy;
-    float4 homogeneous = mul(InverseCameraViewProjection,
-        float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), depth, 1.0f));
+    float4 homogeneous =
+        mul(InverseCameraViewProjection, float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), depth, 1.0f));
     world = 0.0f;
-    if (!isfinite(homogeneous.w) || abs(homogeneous.w) < MinimumHomogeneousW) return false;
+    if (!isfinite(homogeneous.w) || abs(homogeneous.w) < MinimumHomogeneousW)
+    {
+        return false;
+    }
     world = homogeneous.xyz / homogeneous.w;
     return all(isfinite(world));
 }
@@ -84,20 +96,26 @@ bool LitSurface(int2 texel, out float depth, out float3 world, out float3 normal
     float4 encodedNormal = MaterialNormals.Load(int3(texel, 0));
     world = 0.0f;
     normal = encodedNormal.xyz;
-    if (depth >= BackgroundDepth || encodedNormal.w < 0.0f || !MakeUnit(normal)) return false;
+    if (depth >= BackgroundDepth || encodedNormal.w < 0.0f || !MakeUnit(normal))
+    {
+        return false;
+    }
     return WorldFromPixel(float2(texel), depth, world);
 }
 
 float HemispherePrimitive(float theta, float viewCoefficient, float tangentCoefficient)
 {
     float doubled = 2.0f * theta;
-    return sign(theta) * ArcIntegralFactor * (viewCoefficient * (1.0f - cos(doubled))
-        + tangentCoefficient * (doubled - sin(doubled)));
+    return sign(theta) * ArcIntegralFactor *
+           (viewCoefficient * (1.0f - cos(doubled)) + tangentCoefficient * (doubled - sin(doubled)));
 }
 
 float VisibleArcIntegral(float lower, float upper, float viewCoefficient, float tangentCoefficient)
 {
-    if (viewCoefficient == 0.0f && tangentCoefficient == 0.0f) return 0.0f;
+    if (viewCoefficient == 0.0f && tangentCoefficient == 0.0f)
+    {
+        return 0.0f;
+    }
     float gamma = atan2(tangentCoefficient, viewCoefficient);
     float integral = 0.0f;
     [unroll] for (int turn = -AngularPeriodRadius; turn <= AngularPeriodRadius; ++turn)
@@ -106,8 +124,10 @@ float VisibleArcIntegral(float lower, float upper, float viewCoefficient, float 
         float start = max(lower, middle - HalfPi);
         float finish = min(upper, middle + HalfPi);
         if (finish > start)
-            integral += HemispherePrimitive(finish, viewCoefficient, tangentCoefficient)
-                - HemispherePrimitive(start, viewCoefficient, tangentCoefficient);
+        {
+            integral += HemispherePrimitive(finish, viewCoefficient, tangentCoefficient) -
+                        HemispherePrimitive(start, viewCoefficient, tangentCoefficient);
+        }
     }
     // Coefficients retain the projected normal's length. A single slice can
     // legitimately exceed unit visibility; normalization occurs after summation.
@@ -129,26 +149,50 @@ float2 HorizonCosines(int2 texel, int2 dimensions, float3 center, float3 normal,
             float sampleRadius = radius * fraction * fraction;
             float3 probe = center + tangent * (side * sampleRadius);
             float4 clip = mul(CameraViewProjection, float4(probe, 1.0f));
-            if (!all(isfinite(clip)) || clip.w <= MinimumHomogeneousW) continue;
+            if (!all(isfinite(clip)) || clip.w <= MinimumHomogeneousW)
+            {
+                continue;
+            }
             float2 uv = float2(clip.x / clip.w, -clip.y / clip.w) * PixelCenter + PixelCenter;
-            if (any(uv < 0.0f) || any(uv >= 1.0f)) continue;
+            if (any(uv < 0.0f) || any(uv >= 1.0f))
+            {
+                continue;
+            }
             int2 nearest = int2(floor(uv * float2(dimensions)));
-            if (all(nearest == lastTexel)) continue;
+            if (all(nearest == lastTexel))
+            {
+                continue;
+            }
             lastTexel = nearest;
-            if (all(nearest == texel)) continue;
+            if (all(nearest == texel))
+            {
+                continue;
+            }
             float sampledDepth = DepthImage.Load(int3(nearest, 0));
             float3 sampledWorld;
-            if (sampledDepth >= BackgroundDepth || !WorldFromPixel(float2(nearest), sampledDepth, sampledWorld)) continue;
+            if (sampledDepth >= BackgroundDepth || !WorldFromPixel(float2(nearest), sampledDepth, sampledWorld))
+            {
+                continue;
+            }
             float3 delta = sampledWorld - center;
             float squaredDistance = dot(delta, delta);
-            if (!isfinite(squaredDistance) || squaredDistance >= radiusSquared) continue;
+            if (!isfinite(squaredDistance) || squaredDistance >= radiusSquared)
+            {
+                continue;
+            }
             float distance = sqrt(squaredDistance);
             float signedHeight = dot(normal, delta);
             // One-ULP half conversion error covers truncation and subnormals.
             // The normalized tangent uncertainty q/(1-q) is scale independent.
-            if (signedHeight <= InverseExtentRadiusBias.w + distance * NormalEncodingSlopeBound) continue;
+            if (signedHeight <= InverseExtentRadiusBias.w + distance * NormalEncodingSlopeBound)
+            {
+                continue;
+            }
             float tangentDistance = dot(delta, tangent);
-            if (side * tangentDistance <= 0.0f) continue;
+            if (side * tangentDistance <= 0.0f)
+            {
+                continue;
+            }
             float2 projected = float2(dot(delta, viewDirection), tangentDistance);
             float2 sliceNormal = float2(dot(normal, viewDirection), dot(normal, tangent));
             float projectedNormalLengthSquared = dot(sliceNormal, sliceNormal);
@@ -156,9 +200,15 @@ float2 HorizonCosines(int2 texel, int2 dimensions, float3 center, float3 normal,
             // Recover the height lost with the out-of-slice component. Keeping
             // the common squared-normal factor avoids division near grazing slices.
             projected = projected * projectedNormalLengthSquared + sliceNormal * missingHeight;
-            if (side * projected.y <= 0.0f) continue;
+            if (side * projected.y <= 0.0f)
+            {
+                continue;
+            }
             float scale = max(abs(projected.x), abs(projected.y));
-            if (!isfinite(scale) || scale <= 0.0f) continue;
+            if (!isfinite(scale) || scale <= 0.0f)
+            {
+                continue;
+            }
             projected /= scale;
             float cosine = projected.x * rsqrt(dot(projected, projected));
             float weight = 1.0f - smoothstep(radius * RangeFalloffStart, radius, distance);
@@ -172,14 +222,22 @@ float2 HorizonCosines(int2 texel, int2 dimensions, float3 center, float3 normal,
 float EvaluateGroundTruth(int2 texel, int2 dimensions, float depth, float3 center, float3 normal)
 {
     float3 nearWorld, middleWorld, rightWorld;
-    if (!WorldFromPixel(float2(texel), 0.0f, nearWorld)
-        || !WorldFromPixel(float2(texel), InteriorDepth, middleWorld)
-        || !WorldFromPixel(float2(texel) + float2(1.0f, 0.0f), depth, rightWorld)) return 1.0f;
+    if (!WorldFromPixel(float2(texel), 0.0f, nearWorld) || !WorldFromPixel(float2(texel), InteriorDepth, middleWorld) ||
+        !WorldFromPixel(float2(texel) + float2(1.0f, 0.0f), depth, rightWorld))
+    {
+        return 1.0f;
+    }
     float3 viewDirection = nearWorld - middleWorld;
-    if (!MakeUnit(viewDirection)) return 1.0f;
+    if (!MakeUnit(viewDirection))
+    {
+        return 1.0f;
+    }
     float3 right = rightWorld - center;
     right -= viewDirection * dot(right, viewDirection);
-    if (!MakeUnit(right)) return 1.0f;
+    if (!MakeUnit(right))
+    {
+        return 1.0f;
+    }
     float3 down = cross(right, viewDirection);
     float noise = frac(HashMultiplier * frac(dot(float2(texel), HashPixelVector)));
     float visible = 0.0f, unoccluded = 0.0f;
@@ -195,7 +253,10 @@ float EvaluateGroundTruth(int2 texel, int2 dimensions, float depth, float3 cente
         visible += VisibleArcIntegral(negativeAngle, positiveAngle, a, b);
         unoccluded += VisibleArcIntegral(-Pi, Pi, a, b);
     }
-    if (unoccluded <= MinimumIntegralWeight) return 1.0f;
+    if (unoccluded <= MinimumIntegralWeight)
+    {
+        return 1.0f;
+    }
     return saturate(1.0f - OpticalForwardIntensity.w * (1.0f - visible / unoccluded));
 }
 
@@ -209,7 +270,10 @@ float FilterVisibility(int2 texel, int2 dimensions, float3 center, float3 normal
         int2 neighbor = clamp(texel + axis * offset, int2(0, 0), dimensions - 1);
         float neighborDepth;
         float3 world, neighborNormal;
-        if (!LitSurface(neighbor, neighborDepth, world, neighborNormal)) continue;
+        if (!LitSurface(neighbor, neighborDepth, world, neighborNormal))
+        {
+            continue;
+        }
         float separation = dot(world - center, OpticalForwardIntensity.xyz);
         float spatial = exp(-float(offset * offset) / (2.0f * SpatialStandardDeviation * SpatialStandardDeviation));
         float depthWeight = exp(-separation * separation / (2.0f * depthSigma * depthSigma));
@@ -224,7 +288,9 @@ float FilterVisibility(int2 texel, int2 dimensions, float3 center, float3 normal
 float4 PSMain(FullscreenVertex input) : SV_TARGET
 {
     if (OpticalForwardIntensity.w <= 0.0f)
+    {
         return float4(StageOptions.x == CompositeStage ? 0.0f : 1.0f, 0.0f, 0.0f, 0.0f);
+    }
     int2 texel = int2(input.Position.xy);
     uint width, height;
     DepthImage.GetDimensions(width, height);
@@ -233,10 +299,17 @@ float4 PSMain(FullscreenVertex input) : SV_TARGET
     float3 center, normal;
     bool valid = LitSurface(texel, depth, center, normal);
     if (StageOptions.x == EstimateStage)
+    {
         return float4(valid ? EvaluateGroundTruth(texel, dimensions, depth, center, normal) : 1.0f, 0.0f, 0.0f, 0.0f);
+    }
     if (StageOptions.x == HorizontalStage || StageOptions.x == VerticalStage)
+    {
         return float4(valid ? FilterVisibility(texel, dimensions, center, normal) : 1.0f, 0.0f, 0.0f, 0.0f);
-    if (!valid) return 0.0f;
+    }
+    if (!valid)
+    {
+        return 0.0f;
+    }
     float visibility = saturate(VisibilityImage.Load(int3(texel, 0)).r);
     return float4(AmbientImage.Load(int3(texel, 0)).rgb * (1.0f - visibility), 0.0f);
 }

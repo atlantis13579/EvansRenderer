@@ -28,9 +28,10 @@ namespace Evans::Renderer
     // The same finite-support spheres used by Forward+ remain valid here. Only
     // the spatial partition changes: full-frustum 3D clusters need no depth image,
     // no opaque occupancy mask, and no separate transparent list.
-    [[nodiscard]] bool BuildClusteredForwardGrid(std::uint32_t width, std::uint32_t height,
-        std::size_t lightCount, const ClusteredForwardParameters& parameters,
-        ClusteredForwardGrid& result, std::string& error);
+    [[nodiscard]] bool BuildClusteredForwardGrid(std::uint32_t width, std::uint32_t height, std::size_t lightCount,
+                                                 const ClusteredForwardParameters& parameters,
+                                                 ClusteredForwardGrid& result, std::string& error);
     [[nodiscard]] bool BuildClusteredForwardDepthBoundaries(const Matrix4& camera, std::uint32_t slices,
-        std::array<float, ClusteredBoundarySlots>& result, std::string& error);
-}
+                                                            std::array<float, ClusteredBoundarySlots>& result,
+                                                            std::string& error);
+} // namespace Evans::Renderer

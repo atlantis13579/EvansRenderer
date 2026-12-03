@@ -5,8 +5,7 @@ precision highp int;
 #ifdef EVANS_VERTEX_STAGE
 void main()
 {
-    vec2 corner = gl_VertexID == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexID == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0);
+    vec2 corner = gl_VertexID == 0 ? vec2(-1.0, -1.0) : gl_VertexID == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0);
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
@@ -30,16 +29,22 @@ void main()
         int yStart = (quadrant & 2) != 0 ? 0 : -radius;
         vec3 sum = vec3(0), sumSquared = vec3(0);
         for (int y = 0; y <= radius; ++y)
-        for (int x = 0; x <= radius; ++x)
         {
-            vec3 value = at(pixel + ivec2(xStart + x, yStart + y), extent);
-            sum += value;
-            sumSquared += value * value;
+            for (int x = 0; x <= radius; ++x)
+            {
+                vec3 value = at(pixel + ivec2(xStart + x, yStart + y), extent);
+                sum += value;
+                sumSquared += value * value;
+            }
         }
         float count = float((radius + 1) * (radius + 1));
         vec3 mean = sum / count;
         float variance = dot(max(sumSquared / count - mean * mean, vec3(0)), vec3(0.2126, 0.7152, 0.0722));
-        if (variance < bestVariance) { bestVariance = variance; bestColor = mean; }
+        if (variance < bestVariance)
+        {
+            bestVariance = variance;
+            bestColor = mean;
+        }
     }
     OutColor = vec4(mix(center.rgb, bestColor, Painterly.y), center.a);
 }

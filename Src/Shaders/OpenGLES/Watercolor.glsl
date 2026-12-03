@@ -5,8 +5,7 @@ precision highp int;
 #ifdef EVANS_VERTEX_STAGE
 void main()
 {
-    vec2 corner = gl_VertexID == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexID == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0);
+    vec2 corner = gl_VertexID == 0 ? vec2(-1.0, -1.0) : gl_VertexID == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0);
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
@@ -26,13 +25,15 @@ void main()
     vec3 sum = vec3(0);
     float weightSum = 0.0;
     for (int y = -radius; y <= radius; ++y)
-    for (int x = -radius; x <= radius; ++x)
     {
-        vec3 sampleColor = at(pixel + ivec2(x, y), extent);
-        vec3 difference = sampleColor - center.rgb;
-        float weight = exp(-float(x * x + y * y) / (2.0 * sigma * sigma) - dot(difference, difference) * 8.0);
-        sum += sampleColor * weight;
-        weightSum += weight;
+        for (int x = -radius; x <= radius; ++x)
+        {
+            vec3 sampleColor = at(pixel + ivec2(x, y), extent);
+            vec3 difference = sampleColor - center.rgb;
+            float weight = exp(-float(x * x + y * y) / (2.0 * sigma * sigma) - dot(difference, difference) * 8.0);
+            sum += sampleColor * weight;
+            weightSum += weight;
+        }
     }
     vec3 pigment = sum / max(weightSum, 1.0e-6);
     pigment = floor(pigment * 12.0 + 0.5) / 12.0;

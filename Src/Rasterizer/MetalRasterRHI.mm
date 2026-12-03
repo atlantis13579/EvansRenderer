@@ -29,10 +29,10 @@
 
 namespace Evans::Rasterizer
 {
-namespace
-{
+    namespace
+    {
 
-constexpr const char* MetalRasterShaderSource = R"MSL(
+        constexpr const char* MetalRasterShaderSource = R"MSL(
 #include <metal_stdlib>
 using namespace metal;
 
@@ -56,7 +56,10 @@ struct RasterTriangleGpu
     float AlphaCutoff;
     uint DiffuseTextureIndex;
     uint OpacityTextureIndex;
-    uint Selected; uint NormalTextureIndex; float SubsurfaceWeight; uint ReceivesLightmap;
+    uint Selected;
+    uint NormalTextureIndex;
+    float SubsurfaceWeight;
+    uint ReceivesLightmap;
 };
 
 struct RasterTextureGpu
@@ -116,47 +119,36 @@ struct RasterConstants
     float4 ShadowRasterBias;
     uint MaterialOptions, FrontLightmap, BackLightmap, ACESColor;
     float4 DisplayParameters;
-    uint SkyTexture, SkyDiffuseTexture; float SkyIntensity, SkyDiffuseIntensity;
+    uint SkyTexture, SkyDiffuseTexture;
+    float SkyIntensity, SkyDiffuseIntensity;
     float4 SubsurfaceScattering;
 };
 
 float4 TransformRows(constant float4* rows, float4 value)
 {
-    return float4(
-        dot(rows[0], value),
-        dot(rows[1], value),
-        dot(rows[2], value),
-        dot(rows[3], value));
+    return float4(dot(rows[0], value), dot(rows[1], value), dot(rows[2], value), dot(rows[3], value));
 }
 
 float3 TransformDirection(constant float4* rows, float3 value)
 {
-    return float3(
-        dot(rows[0].xyz, value),
-        dot(rows[1].xyz, value),
-        dot(rows[2].xyz, value));
+    return float3(dot(rows[0].xyz, value), dot(rows[1].xyz, value), dot(rows[2].xyz, value));
 }
 
 float Edge(float2 a, float2 b, float2 p)
 {
-    return (b.x - a.x) * (p.y - a.y) -
-           (b.y - a.y) * (p.x - a.x);
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 }
 
 float3 NormalizeSafe(float3 value)
 {
     const float lengthSquared = dot(value, value);
-    return lengthSquared < 1.0e-12f
-        ? float3(0.0f, 0.0f, 1.0f)
-        : value * rsqrt(lengthSquared);
+    return lengthSquared < 1.0e-12f ? float3(0.0f, 0.0f, 1.0f) : value * rsqrt(lengthSquared);
 }
 
 float3 NormalizeOr(float3 value, float3 fallback)
 {
     const float lengthSquared = dot(value, value);
-    return lengthSquared < 1.0e-12f
-        ? fallback
-        : value * rsqrt(lengthSquared);
+    return lengthSquared < 1.0e-12f ? fallback : value * rsqrt(lengthSquared);
 }
 
 )metal"
@@ -862,7 +854,7 @@ kernel void EvansMetalRasterMain(
     if (bestDepth > 1.0f && constants.FillModeValue != 1 && constants.SkyIntensity > 0 && constants.SkyTexture < constants.TextureCount) {
         const float3 ray = GpuSkyRay(x+0.5f,y+0.5f,constants.Width,constants.Height,constants.View[0].xyz,
             constants.View[1].xyz,constants.View[2].xyz,constants.Projection[0].x,constants.Projection[1].y);
-        const auto color = GpuDisplayColor(GpuSampleSky(ray,constants.SkyTexture,constants.TextureCount,
+        const float3 color = GpuDisplayColor(GpuSampleSky(ray,constants.SkyTexture,constants.TextureCount,
             textureDescriptors,textureTexels)*constants.SkyIntensity,constants.ACESColor,constants.DisplayParameters);
         bestColor = float4(color,1);
     }
@@ -892,556 +884,446 @@ kernel void EvansMetalPresent(device const float4* colors [[buffer(0)]],
 }
 )MSL";
 
-template <typename ObjectType>
-void ReleaseObject(ObjectType& object) noexcept
-{
-    if (object != nil)
-    {
-        [object release];
-        object = nil;
-    }
-}
-
-[[nodiscard]] std::string ErrorDescription(
-    NSError* error,
-    const char* fallback)
-{
-    if (error != nil)
-    {
-        const char* text = [[error localizedDescription] UTF8String];
-        if (text != nullptr)
+        template <typename ObjectType> void ReleaseObject(ObjectType& object) noexcept
         {
-            return text;
+            if (object != nil)
+            {
+                [object release];
+                object = nil;
+            }
         }
-    }
-    return fallback;
-}
 
-[[nodiscard]] std::string DeviceDescription(id<MTLDevice> device)
-{
-    if (device == nil)
-    {
-        return {};
-    }
-    const char* name = [[device name] UTF8String];
-    return name != nullptr ? name : "Apple GPU";
-}
-
-struct MetalRasterBuffers
-{
-    ~MetalRasterBuffers()
-    {
-        ReleaseObject(OutputDepths);
-        ReleaseObject(OutputColors);
-        ReleaseObject(ShadowDepths);
-        ReleaseObject(TextureTexels);
-        ReleaseObject(TextureDescriptors);
-        ReleaseObject(ShadowTriangleIndices);
-        ReleaseObject(ShadowOffsets);
-        ReleaseObject(ShadowTriangles);
-        ReleaseObject(MainTriangleIndices);
-        ReleaseObject(MainOffsets);
-        ReleaseObject(MainTriangles);
-    }
-
-    id<MTLBuffer> MainTriangles = nil;
-    id<MTLBuffer> MainOffsets = nil;
-    id<MTLBuffer> MainTriangleIndices = nil;
-    id<MTLBuffer> ShadowTriangles = nil;
-    id<MTLBuffer> ShadowOffsets = nil;
-    id<MTLBuffer> ShadowTriangleIndices = nil;
-    id<MTLBuffer> TextureDescriptors = nil;
-    id<MTLBuffer> TextureTexels = nil;
-    id<MTLBuffer> ShadowDepths = nil;
-    id<MTLBuffer> OutputColors = nil;
-    id<MTLBuffer> OutputDepths = nil;
-};
-
-} // namespace
-
-class MetalRasterRHI::Context
-{
-public:
-    ~Context()
-    {
-        ShutdownNative();
-    }
-
-    [[nodiscard]] bool InitializeNative(std::string& error)
-    {
-        ShutdownNative();
-        Device = MTLCreateSystemDefaultDevice();
-        if (Device == nil)
+        [[nodiscard]] std::string ErrorDescription(NSError* error, const char* fallback)
         {
-            error = "No Metal device is available";
-            return false;
+            if (error != nil)
+            {
+                const char* text = [[error localizedDescription] UTF8String];
+                if (text != nullptr)
+                {
+                    return text;
+                }
+            }
+            return fallback;
         }
-        Queue = [Device newCommandQueue];
-        if (Queue == nil)
+
+        [[nodiscard]] std::string DeviceDescription(id<MTLDevice> device)
         {
-            error = "Metal failed to create a compute command queue";
+            if (device == nil)
+            {
+                return {};
+            }
+            const char* name = [[device name] UTF8String];
+            return name != nullptr ? name : "Apple GPU";
+        }
+
+        struct MetalRasterBuffers
+        {
+            ~MetalRasterBuffers()
+            {
+                ReleaseObject(OutputDepths);
+                ReleaseObject(OutputColors);
+                ReleaseObject(ShadowDepths);
+                ReleaseObject(TextureTexels);
+                ReleaseObject(TextureDescriptors);
+                ReleaseObject(ShadowTriangleIndices);
+                ReleaseObject(ShadowOffsets);
+                ReleaseObject(ShadowTriangles);
+                ReleaseObject(MainTriangleIndices);
+                ReleaseObject(MainOffsets);
+                ReleaseObject(MainTriangles);
+            }
+
+            id<MTLBuffer> MainTriangles = nil;
+            id<MTLBuffer> MainOffsets = nil;
+            id<MTLBuffer> MainTriangleIndices = nil;
+            id<MTLBuffer> ShadowTriangles = nil;
+            id<MTLBuffer> ShadowOffsets = nil;
+            id<MTLBuffer> ShadowTriangleIndices = nil;
+            id<MTLBuffer> TextureDescriptors = nil;
+            id<MTLBuffer> TextureTexels = nil;
+            id<MTLBuffer> ShadowDepths = nil;
+            id<MTLBuffer> OutputColors = nil;
+            id<MTLBuffer> OutputDepths = nil;
+        };
+
+    } // namespace
+
+    class MetalRasterRHI::Context
+    {
+      public:
+        ~Context()
+        {
             ShutdownNative();
-            return false;
         }
 
-        NSError* compileError = nil;
-        NSString* source =
-            [NSString stringWithUTF8String:MetalRasterShaderSource];
-        id<MTLLibrary> library =
-            Evans::Renderer::CompileCachedMetalLibrary(Device,source,nil,&compileError);
-        if (library == nil)
+        [[nodiscard]] bool InitializeNative(std::string& error)
         {
-            error = ErrorDescription(
-                compileError,
-                "Metal raster shader compilation failed");
             ShutdownNative();
-            return false;
-        }
+            Device = MTLCreateSystemDefaultDevice();
+            if (Device == nil)
+            {
+                error = "No Metal device is available";
+                return false;
+            }
+            Queue = [Device newCommandQueue];
+            if (Queue == nil)
+            {
+                error = "Metal failed to create a compute command queue";
+                ShutdownNative();
+                return false;
+            }
 
-        id<MTLFunction> shadowFunction =
-            [library newFunctionWithName:@"EvansMetalShadowMain"];
-        id<MTLFunction> rasterFunction =
-            [library newFunctionWithName:@"EvansMetalRasterMain"];
-        if (shadowFunction == nil || rasterFunction == nil)
-        {
-            error = "Metal raster shader entry points are unavailable";
+            NSError* compileError = nil;
+            NSString* source = [NSString stringWithUTF8String:MetalRasterShaderSource];
+            id<MTLLibrary> library = Evans::Renderer::CompileCachedMetalLibrary(Device, source, nil, &compileError);
+            if (library == nil)
+            {
+                error = ErrorDescription(compileError, "Metal raster shader compilation failed");
+                ShutdownNative();
+                return false;
+            }
+
+            id<MTLFunction> shadowFunction = [library newFunctionWithName:@"EvansMetalShadowMain"];
+            id<MTLFunction> rasterFunction = [library newFunctionWithName:@"EvansMetalRasterMain"];
+            if (shadowFunction == nil || rasterFunction == nil)
+            {
+                error = "Metal raster shader entry points are unavailable";
+                ReleaseObject(rasterFunction);
+                ReleaseObject(shadowFunction);
+                ReleaseObject(library);
+                ShutdownNative();
+                return false;
+            }
+
+            NSError* shadowError = nil;
+            ShadowPipeline = Evans::Renderer::CreateCachedMetalComputePipeline(Device, shadowFunction, &shadowError);
+            NSError* rasterError = nil;
+            RasterPipeline = Evans::Renderer::CreateCachedMetalComputePipeline(Device, rasterFunction, &rasterError);
             ReleaseObject(rasterFunction);
             ReleaseObject(shadowFunction);
-            ReleaseObject(library);
-            ShutdownNative();
-            return false;
-        }
-
-        NSError* shadowError = nil;
-        ShadowPipeline =
-            Evans::Renderer::CreateCachedMetalComputePipeline(Device,shadowFunction,&shadowError);
-        NSError* rasterError = nil;
-        RasterPipeline =
-            Evans::Renderer::CreateCachedMetalComputePipeline(Device,rasterFunction,&rasterError);
-        ReleaseObject(rasterFunction);
-        ReleaseObject(shadowFunction);
-        id<MTLFunction> presentFunction=[library newFunctionWithName:@"EvansMetalPresent"];
-        NSError* presentError=nil;
-        if(presentFunction)PresentPipeline=Evans::Renderer::CreateCachedMetalComputePipeline(Device,presentFunction,&presentError);
-        ReleaseObject(presentFunction);
-        ReleaseObject(library);
-        if (PresentPipeline==nil || ShadowPipeline == nil || RasterPipeline == nil)
-        {
-            error = ShadowPipeline == nil
-                ? ErrorDescription(
-                      shadowError,
-                      "Metal shadow pipeline creation failed")
-                : ErrorDescription(
-                      rasterError,
-                      "Metal raster pipeline creation failed");
-            ShutdownNative();
-            return false;
-        }
-
-        DeviceName = DeviceDescription(Device);
-        return true;
-    }
-
-    void ShutdownNative() noexcept
-    {
-        GpuPool.clear();
-        ReleaseObject(PresentPipeline);
-        ReleaseObject(RasterPipeline);
-        ReleaseObject(ShadowPipeline);
-        ReleaseObject(Queue);
-        ReleaseObject(Device);
-        DeviceName.clear();
-    }
-
-    void MarkTerminalFailure(std::string error)
-    {
-        std::lock_guard<std::mutex> lock(StateMutex);
-        NativeAvailable = false;
-        Error = std::move(error);
-    }
-
-    void ThrowIfNativeUnavailable() const
-    {
-        std::string error;
-        {
-            std::lock_guard<std::mutex> lock(StateMutex);
-            if (NativeAvailable)
+            id<MTLFunction> presentFunction = [library newFunctionWithName:@"EvansMetalPresent"];
+            NSError* presentError = nil;
+            if (presentFunction)
             {
-                return;
+                PresentPipeline =
+                    Evans::Renderer::CreateCachedMetalComputePipeline(Device, presentFunction, &presentError);
             }
-            error = Error;
-        }
-        throw std::runtime_error(
-            "Metal raster backend is unsupported: " + error);
-    }
+            ReleaseObject(presentFunction);
+            ReleaseObject(library);
+            if (PresentPipeline == nil || ShadowPipeline == nil || RasterPipeline == nil)
+            {
+                error = ShadowPipeline == nil ? ErrorDescription(shadowError, "Metal shadow pipeline creation failed")
+                                              : ErrorDescription(rasterError, "Metal raster pipeline creation failed");
+                ShutdownNative();
+                return false;
+            }
 
-    [[nodiscard]] id<MTLBuffer> CreateBuffer(
-        std::size_t count,
-        std::size_t stride,
-        const void* data,
-        const char* label, bool gpuOnly = false) const
-    {
-        if (stride == 0 ||
-            count > std::numeric_limits<std::size_t>::max() / stride)
-        {
-            throw std::overflow_error(
-                std::string("Metal buffer size overflow: ") + label);
-        }
-        const std::size_t requestedLength = count * stride;
-        const std::size_t length = std::max(requestedLength, stride);
-        if (length > std::numeric_limits<NSUInteger>::max())
-        {
-            throw std::overflow_error(
-                std::string("Metal buffer is too large: ") + label);
-        }
-
-        id<MTLBuffer> buffer = data != nullptr && requestedLength != 0
-            ? [Device
-                  newBufferWithBytes:data
-                              length:static_cast<NSUInteger>(requestedLength)
-                             options:MTLResourceStorageModeShared]
-            : [Device
-                  newBufferWithLength:static_cast<NSUInteger>(length)
-                              options:gpuOnly?MTLResourceStorageModePrivate:MTLResourceStorageModeShared];
-        if (buffer == nil)
-        {
-            throw std::runtime_error(
-                std::string("Metal failed to allocate buffer: ") + label);
-        }
-        if (data == nullptr && !gpuOnly)
-        {
-            std::memset([buffer contents], 0, length);
-        }
-        [buffer setLabel:[NSString stringWithUTF8String:label]];
-        return buffer;
-    }
-
-    [[nodiscard]] bool CommandSucceeded(
-        id<MTLCommandBuffer> commandBuffer,
-        std::string& error) const
-    {
-        if ([commandBuffer status] == MTLCommandBufferStatusCompleted)
-        {
+            DeviceName = DeviceDescription(Device);
             return true;
         }
-        error = ErrorDescription(
-            [commandBuffer error],
-            "Metal raster command execution failed");
-        return false;
-    }
 
-    [[nodiscard]] bool CommitAndWait(
-        id<MTLCommandBuffer> commandBuffer,
-        std::string& error)
-    {
-        constexpr auto CommandTimeout = std::chrono::seconds(30);
-        [commandBuffer commit];
-        const auto deadline =
-            std::chrono::steady_clock::now() + CommandTimeout;
-        while ([commandBuffer status] != MTLCommandBufferStatusCompleted &&
-               [commandBuffer status] != MTLCommandBufferStatusError)
+        void ShutdownNative() noexcept
         {
-            if (std::chrono::steady_clock::now() >= deadline)
+            GpuPool.clear();
+            ReleaseObject(PresentPipeline);
+            ReleaseObject(RasterPipeline);
+            ReleaseObject(ShadowPipeline);
+            ReleaseObject(Queue);
+            ReleaseObject(Device);
+            DeviceName.clear();
+        }
+
+        void MarkTerminalFailure(std::string error)
+        {
+            std::lock_guard<std::mutex> lock(StateMutex);
+            NativeAvailable = false;
+            Error = std::move(error);
+        }
+
+        void ThrowIfNativeUnavailable() const
+        {
+            std::string error;
             {
-                error =
-                    "Terminal Metal raster backend failure: a command timed "
-                    "out after 30 seconds; the backend was disabled because "
-                    "the submitted command may still be in flight";
+                std::lock_guard<std::mutex> lock(StateMutex);
+                if (NativeAvailable)
+                {
+                    return;
+                }
+                error = Error;
+            }
+            throw std::runtime_error("Metal raster backend is unsupported: " + error);
+        }
+
+        [[nodiscard]] id<MTLBuffer> CreateBuffer(std::size_t count, std::size_t stride, const void* data,
+                                                 const char* label, bool gpuOnly = false) const
+        {
+            if (stride == 0 || count > std::numeric_limits<std::size_t>::max() / stride)
+            {
+                throw std::overflow_error(std::string("Metal buffer size overflow: ") + label);
+            }
+            const std::size_t requestedLength = count * stride;
+            const std::size_t length = std::max(requestedLength, stride);
+            if (length > std::numeric_limits<NSUInteger>::max())
+            {
+                throw std::overflow_error(std::string("Metal buffer is too large: ") + label);
+            }
+
+            id<MTLBuffer> buffer = data != nullptr && requestedLength != 0
+                                       ? [Device newBufferWithBytes:data
+                                                             length:static_cast<NSUInteger>(requestedLength)
+                                                            options:MTLResourceStorageModeShared]
+                                       : [Device newBufferWithLength:static_cast<NSUInteger>(length)
+                                                             options:gpuOnly ? MTLResourceStorageModePrivate
+                                                                             : MTLResourceStorageModeShared];
+            if (buffer == nil)
+            {
+                throw std::runtime_error(std::string("Metal failed to allocate buffer: ") + label);
+            }
+            if (data == nullptr && !gpuOnly)
+            {
+                std::memset([buffer contents], 0, length);
+            }
+            [buffer setLabel:[NSString stringWithUTF8String:label]];
+            return buffer;
+        }
+
+        [[nodiscard]] bool CommandSucceeded(id<MTLCommandBuffer> commandBuffer, std::string& error) const
+        {
+            if ([commandBuffer status] == MTLCommandBufferStatusCompleted)
+            {
+                return true;
+            }
+            error = ErrorDescription([commandBuffer error], "Metal raster command execution failed");
+            return false;
+        }
+
+        [[nodiscard]] bool CommitAndWait(id<MTLCommandBuffer> commandBuffer, std::string& error)
+        {
+            constexpr std::chrono::seconds CommandTimeout = std::chrono::seconds(30);
+            [commandBuffer commit];
+            const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + CommandTimeout;
+            while ([commandBuffer status] != MTLCommandBufferStatusCompleted &&
+                   [commandBuffer status] != MTLCommandBufferStatusError)
+            {
+                if (std::chrono::steady_clock::now() >= deadline)
+                {
+                    error = "Terminal Metal raster backend failure: a command timed "
+                            "out after 30 seconds; the backend was disabled because "
+                            "the submitted command may still be in flight";
+                    MarkTerminalFailure(error);
+                    return false;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (!CommandSucceeded(commandBuffer, error))
+            {
+                error = "Terminal Metal raster backend failure: " + error;
                 MarkTerminalFailure(error);
                 return false;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        if (!CommandSucceeded(commandBuffer, error))
-        {
-            error = "Terminal Metal raster backend failure: " + error;
-            MarkTerminalFailure(error);
-            return false;
-        }
-        return true;
-    }
-
-    [[nodiscard]] RasterStatus RenderNative(
-        const RasterScene& scene,
-        const RasterSettings& settings,
-        RenderTarget& target,
-        const RasterCancellationToken& externalCancellation,
-        const std::atomic<bool>& backendCancellation,
-        RasterStatistics& statistics)
-    {
-        if (Detail::IsGpuRasterCancelled(
-                externalCancellation,
-                backendCancellation))
-        {
-            return RasterStatus::Cancelled;
+            return true;
         }
 
-        const bool hasExternalShadowMap =
-            settings.ShadowsEnabled &&
-            settings.SceneShadowMap != nullptr &&
-            settings.SceneShadowMap->IsValid();
-        const bool generateShadowMap =
-            settings.ShadowsEnabled &&
-            !hasExternalShadowMap &&
-            settings.AutoGenerateShadowMap;
-        const bool shadowsEnabled =
-            hasExternalShadowMap || generateShadowMap;
-        const std::uint32_t shadowWidth = hasExternalShadowMap
-            ? settings.SceneShadowMap->Width
-            : (generateShadowMap
-                   ? std::clamp(settings.ShadowMapSize, 16U, 4096U)
-                   : 0U);
-        const std::uint32_t shadowHeight = hasExternalShadowMap
-            ? settings.SceneShadowMap->Height
-            : shadowWidth;
-
-        const auto transformBegin = std::chrono::steady_clock::now();
-        Detail::PreparedGpuRasterScenes prepared =
-            Detail::PrepareGpuRasterScenes(
-                scene,
-                settings,
-                generateShadowMap,
-                externalCancellation,
-                backendCancellation);
-        if (prepared.Cancelled ||
-            Detail::IsGpuRasterCancelled(
-                externalCancellation,
-                backendCancellation))
+        [[nodiscard]] RasterStatus RenderNative(const RasterScene& scene, const RasterSettings& settings,
+                                                RenderTarget& target,
+                                                const RasterCancellationToken& externalCancellation,
+                                                const std::atomic<bool>& backendCancellation,
+                                                RasterStatistics& statistics)
         {
-            return RasterStatus::Cancelled;
-        }
-
-        const RasterScene& mainScene = prepared.Main;
-        const RasterScene& shadowScene = prepared.Shadow;
-        const RasterSettings& gpuSettings = prepared.Settings;
-        const Detail::GpuRasterTileBins mainBins =
-            Detail::BuildGpuRasterTileBins(
-                mainScene,
-                gpuSettings,
-                target.Width(),
-                target.Height(),
-                false,
-                externalCancellation,
-                backendCancellation);
-        if (mainBins.Cancelled ||
-            Detail::IsGpuRasterCancelled(
-                externalCancellation,
-                backendCancellation))
-        {
-            return RasterStatus::Cancelled;
-        }
-        const Detail::GpuRasterTileBins shadowBins = generateShadowMap
-            ? Detail::BuildGpuRasterTileBins(
-                  shadowScene,
-                  gpuSettings,
-                  shadowWidth,
-                  shadowHeight,
-                  true,
-                  externalCancellation,
-                  backendCancellation)
-            : Detail::GpuRasterTileBins{};
-        if (shadowBins.Cancelled ||
-            Detail::IsGpuRasterCancelled(
-                externalCancellation,
-                backendCancellation))
-        {
-            return RasterStatus::Cancelled;
-        }
-
-        const std::vector<Detail::GpuRasterTriangle> triangles =
-            Detail::BuildGpuRasterTriangles(mainScene);
-        const std::vector<Detail::GpuRasterTriangle> shadowTriangles =
-            generateShadowMap
-                ? Detail::BuildGpuRasterTriangles(shadowScene)
-                : std::vector<Detail::GpuRasterTriangle>{};
-        const Detail::GpuRasterTextureData textures =
-            Detail::BuildGpuRasterTextures(mainScene);
-        if (Detail::IsGpuRasterCancelled(
-                externalCancellation,
-                backendCancellation))
-        {
-            return RasterStatus::Cancelled;
-        }
-
-        const Detail::GpuRasterConstants constants =
-            Detail::BuildGpuRasterConstants(
-                mainScene,
-                gpuSettings,
-                target,
-                shadowsEnabled,
-                shadowWidth,
-                shadowHeight);
-        statistics.TransformMilliseconds =
-            std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - transformBegin)
-                .count();
-
-        const std::size_t pixelCount =
-            static_cast<std::size_t>(target.Width()) * target.Height();
-        const std::size_t shadowPixelCount =
-            std::max<std::size_t>(
-                static_cast<std::size_t>(shadowWidth) * shadowHeight,
-                1U);
-        MetalRasterBuffers buffers;
-        buffers.MainTriangles = CreateBuffer(
-            triangles.size(),
-            sizeof(Detail::GpuRasterTriangle),
-            triangles.empty() ? nullptr : triangles.data(),
-            "Evans Metal raster triangles");
-        buffers.MainOffsets = CreateBuffer(
-            mainBins.Offsets.size(),
-            sizeof(std::uint32_t),
-            mainBins.Offsets.data(),
-            "Evans Metal raster tile offsets");
-        buffers.MainTriangleIndices = CreateBuffer(
-            mainBins.TriangleIndices.size(),
-            sizeof(std::uint32_t),
-            mainBins.TriangleIndices.empty()
-                ? nullptr
-                : mainBins.TriangleIndices.data(),
-            "Evans Metal raster tile indices");
-        buffers.TextureDescriptors = CreateBuffer(
-            textures.Descriptors.size(),
-            sizeof(Detail::GpuRasterTexture),
-            textures.Descriptors.empty()
-                ? nullptr
-                : textures.Descriptors.data(),
-            "Evans Metal raster texture descriptors");
-        buffers.TextureTexels = CreateBuffer(
-            textures.TexelsRGBA8.size(),
-            sizeof(std::uint32_t),
-            textures.TexelsRGBA8.empty()
-                ? nullptr
-                : textures.TexelsRGBA8.data(),
-            "Evans Metal raster texture texels");
-
-        if (generateShadowMap)
-        {
-            buffers.ShadowTriangles = CreateBuffer(
-                shadowTriangles.size(),
-                sizeof(Detail::GpuRasterTriangle),
-                shadowTriangles.empty()
-                    ? nullptr
-                    : shadowTriangles.data(),
-                "Evans Metal shadow triangles");
-            buffers.ShadowOffsets = CreateBuffer(
-                shadowBins.Offsets.size(),
-                sizeof(std::uint32_t),
-                shadowBins.Offsets.data(),
-                "Evans Metal shadow tile offsets");
-            buffers.ShadowTriangleIndices = CreateBuffer(
-                shadowBins.TriangleIndices.size(),
-                sizeof(std::uint32_t),
-                shadowBins.TriangleIndices.empty()
-                    ? nullptr
-                    : shadowBins.TriangleIndices.data(),
-                "Evans Metal shadow tile indices");
-        }
-
-        const float emptyShadow =
-            std::numeric_limits<float>::infinity();
-        const void* shadowData = hasExternalShadowMap
-            ? static_cast<const void*>(
-                  settings.SceneShadowMap->Depth.data())
-            : (generateShadowMap
-                   ? nullptr
-                   : static_cast<const void*>(&emptyShadow));
-        buffers.ShadowDepths = CreateBuffer(
-            shadowPixelCount,
-            sizeof(float),
-            shadowData,
-            "Evans Metal shadow depths");
-        buffers.OutputColors = CreateBuffer(
-            pixelCount,
-            sizeof(float) * 4U,
-            nullptr,
-            "Evans Metal raster colors", settings.GpuPresentation);
-        buffers.OutputDepths = CreateBuffer(
-            pixelCount,
-            sizeof(float),
-            nullptr,
-            "Evans Metal raster depths", settings.GpuPresentation);
-
-        if (Detail::IsGpuRasterCancelled(
-                externalCancellation,
-                backendCancellation))
-        {
-            return RasterStatus::Cancelled;
-        }
-
-        const auto rasterBegin = std::chrono::steady_clock::now();
-        constexpr std::uint32_t RowsPerSubmission = 32U;
-        const MTLSize threadsPerGroup = MTLSizeMake(8, 8, 1);
-        if (generateShadowMap)
-        {
-            for (std::uint32_t row = 0;
-                 row < shadowHeight;
-                 row += RowsPerSubmission)
+            if (Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
             {
-                if (Detail::IsGpuRasterCancelled(
-                        externalCancellation,
-                        backendCancellation))
+                return RasterStatus::Cancelled;
+            }
+
+            const bool hasExternalShadowMap =
+                settings.ShadowsEnabled && settings.SceneShadowMap != nullptr && settings.SceneShadowMap->IsValid();
+            const bool generateShadowMap =
+                settings.ShadowsEnabled && !hasExternalShadowMap && settings.AutoGenerateShadowMap;
+            const bool shadowsEnabled = hasExternalShadowMap || generateShadowMap;
+            const std::uint32_t shadowWidth =
+                hasExternalShadowMap ? settings.SceneShadowMap->Width
+                                     : (generateShadowMap ? std::clamp(settings.ShadowMapSize, 16U, 4096U) : 0U);
+            const std::uint32_t shadowHeight = hasExternalShadowMap ? settings.SceneShadowMap->Height : shadowWidth;
+
+            const std::chrono::steady_clock::time_point transformBegin = std::chrono::steady_clock::now();
+            Detail::PreparedGpuRasterScenes prepared = Detail::PrepareGpuRasterScenes(
+                scene, settings, generateShadowMap, externalCancellation, backendCancellation);
+            if (prepared.Cancelled || Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
+            {
+                return RasterStatus::Cancelled;
+            }
+
+            const RasterScene& mainScene = prepared.Main;
+            const RasterScene& shadowScene = prepared.Shadow;
+            const RasterSettings& gpuSettings = prepared.Settings;
+            const Detail::GpuRasterTileBins mainBins =
+                Detail::BuildGpuRasterTileBins(mainScene, gpuSettings, target.Width(), target.Height(), false,
+                                               externalCancellation, backendCancellation);
+            if (mainBins.Cancelled || Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
+            {
+                return RasterStatus::Cancelled;
+            }
+            const Detail::GpuRasterTileBins shadowBins =
+                generateShadowMap ? Detail::BuildGpuRasterTileBins(shadowScene, gpuSettings, shadowWidth, shadowHeight,
+                                                                   true, externalCancellation, backendCancellation)
+                                  : Detail::GpuRasterTileBins{};
+            if (shadowBins.Cancelled || Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
+            {
+                return RasterStatus::Cancelled;
+            }
+
+            const std::vector<Detail::GpuRasterTriangle> triangles = Detail::BuildGpuRasterTriangles(mainScene);
+            const std::vector<Detail::GpuRasterTriangle> shadowTriangles =
+                generateShadowMap ? Detail::BuildGpuRasterTriangles(shadowScene)
+                                  : std::vector<Detail::GpuRasterTriangle>{};
+            const Detail::GpuRasterTextureData textures = Detail::BuildGpuRasterTextures(mainScene);
+            if (Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
+            {
+                return RasterStatus::Cancelled;
+            }
+
+            const Detail::GpuRasterConstants constants = Detail::BuildGpuRasterConstants(
+                mainScene, gpuSettings, target, shadowsEnabled, shadowWidth, shadowHeight);
+            statistics.TransformMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - transformBegin).count();
+
+            const std::size_t pixelCount = static_cast<std::size_t>(target.Width()) * target.Height();
+            const std::size_t shadowPixelCount =
+                std::max<std::size_t>(static_cast<std::size_t>(shadowWidth) * shadowHeight, 1U);
+            MetalRasterBuffers buffers;
+            buffers.MainTriangles =
+                CreateBuffer(triangles.size(), sizeof(Detail::GpuRasterTriangle),
+                             triangles.empty() ? nullptr : triangles.data(), "Evans Metal raster triangles");
+            buffers.MainOffsets = CreateBuffer(mainBins.Offsets.size(), sizeof(std::uint32_t), mainBins.Offsets.data(),
+                                               "Evans Metal raster tile offsets");
+            buffers.MainTriangleIndices =
+                CreateBuffer(mainBins.TriangleIndices.size(), sizeof(std::uint32_t),
+                             mainBins.TriangleIndices.empty() ? nullptr : mainBins.TriangleIndices.data(),
+                             "Evans Metal raster tile indices");
+            buffers.TextureDescriptors =
+                CreateBuffer(textures.Descriptors.size(), sizeof(Detail::GpuRasterTexture),
+                             textures.Descriptors.empty() ? nullptr : textures.Descriptors.data(),
+                             "Evans Metal raster texture descriptors");
+            buffers.TextureTexels = CreateBuffer(textures.TexelsRGBA8.size(), sizeof(std::uint32_t),
+                                                 textures.TexelsRGBA8.empty() ? nullptr : textures.TexelsRGBA8.data(),
+                                                 "Evans Metal raster texture texels");
+
+            if (generateShadowMap)
+            {
+                buffers.ShadowTriangles = CreateBuffer(shadowTriangles.size(), sizeof(Detail::GpuRasterTriangle),
+                                                       shadowTriangles.empty() ? nullptr : shadowTriangles.data(),
+                                                       "Evans Metal shadow triangles");
+                buffers.ShadowOffsets = CreateBuffer(shadowBins.Offsets.size(), sizeof(std::uint32_t),
+                                                     shadowBins.Offsets.data(), "Evans Metal shadow tile offsets");
+                buffers.ShadowTriangleIndices =
+                    CreateBuffer(shadowBins.TriangleIndices.size(), sizeof(std::uint32_t),
+                                 shadowBins.TriangleIndices.empty() ? nullptr : shadowBins.TriangleIndices.data(),
+                                 "Evans Metal shadow tile indices");
+            }
+
+            const float emptyShadow = std::numeric_limits<float>::infinity();
+            const void* shadowData = hasExternalShadowMap
+                                         ? static_cast<const void*>(settings.SceneShadowMap->Depth.data())
+                                         : (generateShadowMap ? nullptr : static_cast<const void*>(&emptyShadow));
+            buffers.ShadowDepths =
+                CreateBuffer(shadowPixelCount, sizeof(float), shadowData, "Evans Metal shadow depths");
+            buffers.OutputColors = CreateBuffer(pixelCount, sizeof(float) * 4U, nullptr, "Evans Metal raster colors",
+                                                settings.GpuPresentation);
+            buffers.OutputDepths =
+                CreateBuffer(pixelCount, sizeof(float), nullptr, "Evans Metal raster depths", settings.GpuPresentation);
+
+            if (Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
+            {
+                return RasterStatus::Cancelled;
+            }
+
+            const std::chrono::steady_clock::time_point rasterBegin = std::chrono::steady_clock::now();
+            constexpr std::uint32_t RowsPerSubmission = 32U;
+            const MTLSize threadsPerGroup = MTLSizeMake(8, 8, 1);
+            if (generateShadowMap)
+            {
+                for (std::uint32_t row = 0; row < shadowHeight; row += RowsPerSubmission)
+                {
+                    if (Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
+                    {
+                        return RasterStatus::Cancelled;
+                    }
+                    @autoreleasepool
+                    {
+                        id<MTLCommandBuffer> commandBuffer = [Queue commandBuffer];
+                        if (commandBuffer == nil)
+                        {
+                            throw std::runtime_error("Metal failed to create a shadow command buffer");
+                        }
+                        [commandBuffer setLabel:@"Evans software Metal shadow stripe"];
+                        id<MTLComputeCommandEncoder> shadowEncoder = [commandBuffer computeCommandEncoder];
+                        if (shadowEncoder == nil)
+                        {
+                            throw std::runtime_error("Metal failed to create the shadow compute encoder");
+                        }
+                        [shadowEncoder setLabel:@"Evans Metal shadow stripe"];
+                        [shadowEncoder setComputePipelineState:ShadowPipeline];
+                        [shadowEncoder setBuffer:buffers.ShadowTriangles offset:0 atIndex:0];
+                        [shadowEncoder setBuffer:buffers.ShadowOffsets offset:0 atIndex:1];
+                        [shadowEncoder setBuffer:buffers.ShadowTriangleIndices offset:0 atIndex:2];
+                        [shadowEncoder setBytes:&constants length:sizeof(constants) atIndex:3];
+                        [shadowEncoder setBuffer:buffers.ShadowDepths offset:0 atIndex:4];
+                        [shadowEncoder setBytes:&row length:sizeof(row) atIndex:5];
+                        [shadowEncoder setBuffer:buffers.TextureDescriptors offset:0 atIndex:6];
+                        [shadowEncoder setBuffer:buffers.TextureTexels offset:0 atIndex:7];
+                        const std::uint32_t rowCount = std::min(RowsPerSubmission, shadowHeight - row);
+                        const MTLSize threadgroups = MTLSizeMake((shadowWidth + 7U) / 8U, (rowCount + 7U) / 8U, 1);
+                        [shadowEncoder dispatchThreadgroups:threadgroups threadsPerThreadgroup:threadsPerGroup];
+                        [shadowEncoder endEncoding];
+
+                        std::string commandError;
+                        if (!CommitAndWait(commandBuffer, commandError))
+                        {
+                            throw std::runtime_error(commandError);
+                        }
+                    }
+                }
+            }
+
+            if (Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
+            {
+                return RasterStatus::Cancelled;
+            }
+            for (std::uint32_t row = 0; row < target.Height(); row += RowsPerSubmission)
+            {
+                if (Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
                 {
                     return RasterStatus::Cancelled;
                 }
                 @autoreleasepool
                 {
-                    id<MTLCommandBuffer> commandBuffer =
-                        [Queue commandBuffer];
+                    id<MTLCommandBuffer> commandBuffer = [Queue commandBuffer];
                     if (commandBuffer == nil)
                     {
-                        throw std::runtime_error(
-                            "Metal failed to create a shadow command buffer");
+                        throw std::runtime_error("Metal failed to create a raster command buffer");
                     }
-                    [commandBuffer
-                        setLabel:@"Evans software Metal shadow stripe"];
-                    id<MTLComputeCommandEncoder> shadowEncoder =
-                        [commandBuffer computeCommandEncoder];
-                    if (shadowEncoder == nil)
+                    [commandBuffer setLabel:@"Evans software Metal raster stripe"];
+                    id<MTLComputeCommandEncoder> rasterEncoder = [commandBuffer computeCommandEncoder];
+                    if (rasterEncoder == nil)
                     {
-                        throw std::runtime_error(
-                            "Metal failed to create the shadow compute encoder");
+                        throw std::runtime_error("Metal failed to create the raster compute encoder");
                     }
-                    [shadowEncoder
-                        setLabel:@"Evans Metal shadow stripe"];
-                    [shadowEncoder
-                        setComputePipelineState:ShadowPipeline];
-                    [shadowEncoder setBuffer:buffers.ShadowTriangles
-                                      offset:0
-                                     atIndex:0];
-                    [shadowEncoder setBuffer:buffers.ShadowOffsets
-                                      offset:0
-                                     atIndex:1];
-                    [shadowEncoder
-                        setBuffer:buffers.ShadowTriangleIndices
-                           offset:0
-                          atIndex:2];
-                    [shadowEncoder setBytes:&constants
-                                     length:sizeof(constants)
-                                    atIndex:3];
-                    [shadowEncoder setBuffer:buffers.ShadowDepths
-                                      offset:0
-                                     atIndex:4];
-                    [shadowEncoder setBytes:&row
-                                      length:sizeof(row)
-                                     atIndex:5];
-                    [shadowEncoder setBuffer:buffers.TextureDescriptors
-                                      offset:0
-                                     atIndex:6];
-                    [shadowEncoder setBuffer:buffers.TextureTexels
-                                      offset:0
-                                     atIndex:7];
-                    const std::uint32_t rowCount = std::min(
-                        RowsPerSubmission,
-                        shadowHeight - row);
-                    const MTLSize threadgroups = MTLSizeMake(
-                        (shadowWidth + 7U) / 8U,
-                        (rowCount + 7U) / 8U,
-                        1);
-                    [shadowEncoder
-                        dispatchThreadgroups:threadgroups
-                        threadsPerThreadgroup:threadsPerGroup];
-                    [shadowEncoder endEncoding];
+                    [rasterEncoder setLabel:@"Evans Metal raster stripe"];
+                    [rasterEncoder setComputePipelineState:RasterPipeline];
+                    [rasterEncoder setBuffer:buffers.MainTriangles offset:0 atIndex:0];
+                    [rasterEncoder setBuffer:buffers.MainOffsets offset:0 atIndex:1];
+                    [rasterEncoder setBuffer:buffers.MainTriangleIndices offset:0 atIndex:2];
+                    [rasterEncoder setBuffer:buffers.ShadowDepths offset:0 atIndex:3];
+                    [rasterEncoder setBytes:&constants length:sizeof(constants) atIndex:4];
+                    [rasterEncoder setBuffer:buffers.OutputColors offset:0 atIndex:5];
+                    [rasterEncoder setBuffer:buffers.OutputDepths offset:0 atIndex:6];
+                    [rasterEncoder setBytes:&row length:sizeof(row) atIndex:7];
+                    [rasterEncoder setBuffer:buffers.TextureDescriptors offset:0 atIndex:8];
+                    [rasterEncoder setBuffer:buffers.TextureTexels offset:0 atIndex:9];
+                    const std::uint32_t rowCount = std::min(RowsPerSubmission, target.Height() - row);
+                    const MTLSize threadgroups = MTLSizeMake((target.Width() + 7U) / 8U, (rowCount + 7U) / 8U, 1);
+                    [rasterEncoder dispatchThreadgroups:threadgroups threadsPerThreadgroup:threadsPerGroup];
+                    [rasterEncoder endEncoding];
 
                     std::string commandError;
                     if (!CommitAndWait(commandBuffer, commandError))
@@ -1450,333 +1332,250 @@ public:
                     }
                 }
             }
-        }
-
-        if (Detail::IsGpuRasterCancelled(
-                externalCancellation,
-                backendCancellation))
-        {
-            return RasterStatus::Cancelled;
-        }
-        for (std::uint32_t row = 0;
-             row < target.Height();
-             row += RowsPerSubmission)
-        {
-            if (Detail::IsGpuRasterCancelled(
-                    externalCancellation,
-                    backendCancellation))
+            if (Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
             {
                 return RasterStatus::Cancelled;
             }
-            @autoreleasepool
+
+            std::uint64_t shadedPixels = 0;
+            if (settings.GpuPresentation)
             {
-                id<MTLCommandBuffer> commandBuffer =
-                    [Queue commandBuffer];
-                if (commandBuffer == nil)
+                GpuPool.erase(std::remove_if(GpuPool.begin(), GpuPool.end(),
+                                             [&](const std::shared_ptr<GpuSurface>& item)
+                                             {
+                                                 return item.use_count() == 1 && (item->Width != target.Width() ||
+                                                                                  item->Height != target.Height());
+                                             }),
+                              GpuPool.end());
+                std::shared_ptr<GpuSurface> surface;
+                for (std::shared_ptr<GpuSurface>& item : GpuPool)
                 {
-                    throw std::runtime_error(
-                        "Metal failed to create a raster command buffer");
+                    if (item.use_count() == 1)
+                    {
+                        surface = item;
+                        break;
+                    }
                 }
-                [commandBuffer
-                    setLabel:@"Evans software Metal raster stripe"];
-                id<MTLComputeCommandEncoder> rasterEncoder =
-                    [commandBuffer computeCommandEncoder];
-                if (rasterEncoder == nil)
+                if (!surface)
                 {
-                    throw std::runtime_error(
-                        "Metal failed to create the raster compute encoder");
+                    surface = std::make_shared<GpuSurface>();
+                    surface->Width = target.Width();
+                    surface->Height = target.Height();
+                    MTLTextureDescriptor* desc =
+                        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                           width:target.Width()
+                                                                          height:target.Height()
+                                                                       mipmapped:NO];
+                    desc.storageMode = MTLStorageModePrivate;
+                    desc.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
+                    surface->Texture = [Device newTextureWithDescriptor:desc];
+                    if (!surface->Texture)
+                    {
+                        throw std::runtime_error("Metal failed to allocate raster presentation texture");
+                    }
+                    GpuPool.push_back(surface);
                 }
-                [rasterEncoder
-                    setLabel:@"Evans Metal raster stripe"];
-                [rasterEncoder
-                    setComputePipelineState:RasterPipeline];
-                [rasterEncoder setBuffer:buffers.MainTriangles
-                                  offset:0
-                                 atIndex:0];
-                [rasterEncoder setBuffer:buffers.MainOffsets
-                                  offset:0
-                                 atIndex:1];
-                [rasterEncoder
-                    setBuffer:buffers.MainTriangleIndices
-                       offset:0
-                      atIndex:2];
-                [rasterEncoder setBuffer:buffers.ShadowDepths
-                                  offset:0
-                                 atIndex:3];
-                [rasterEncoder setBytes:&constants
-                                 length:sizeof(constants)
-                                atIndex:4];
-                [rasterEncoder setBuffer:buffers.OutputColors
-                                  offset:0
-                                 atIndex:5];
-                [rasterEncoder setBuffer:buffers.OutputDepths
-                                  offset:0
-                                 atIndex:6];
-                [rasterEncoder setBytes:&row
-                                  length:sizeof(row)
-                                 atIndex:7];
-                [rasterEncoder setBuffer:buffers.TextureDescriptors
-                                  offset:0
-                                 atIndex:8];
-                [rasterEncoder setBuffer:buffers.TextureTexels
-                                  offset:0
-                                 atIndex:9];
-                const std::uint32_t rowCount = std::min(
-                    RowsPerSubmission,
-                    target.Height() - row);
-                const MTLSize threadgroups = MTLSizeMake(
-                    (target.Width() + 7U) / 8U,
-                    (rowCount + 7U) / 8U,
-                    1);
-                [rasterEncoder
-                    dispatchThreadgroups:threadgroups
-                    threadsPerThreadgroup:threadsPerGroup];
-                [rasterEncoder endEncoding];
-
-                std::string commandError;
-                if (!CommitAndWait(commandBuffer, commandError))
+                id<MTLCommandBuffer> command = [Queue commandBuffer];
+                id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+                [encoder setComputePipelineState:PresentPipeline];
+                [encoder setBuffer:buffers.OutputColors offset:0 atIndex:0];
+                [encoder setBuffer:buffers.OutputDepths offset:0 atIndex:1];
+                [encoder setBytes:&constants length:sizeof(constants) atIndex:2];
+                [encoder setTexture:surface->Texture atIndex:0];
+                [encoder dispatchThreads:MTLSizeMake(target.Width(), target.Height(), 1)
+                    threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                [encoder endEncoding];
+                std::string error;
+                if (!CommitAndWait(command, error))
                 {
-                    throw std::runtime_error(commandError);
+                    throw std::runtime_error(error);
                 }
+                target.GpuColor = std::make_shared<Renderer::GpuImage>();
+                target.GpuColor->Backend = Renderer::RHIBackend::Metal;
+                target.GpuColor->NativeTexture = surface->Texture;
+                target.GpuColor->Owner = surface;
             }
-        }
-        if (Detail::IsGpuRasterCancelled(
-                externalCancellation,
-                backendCancellation))
-        {
-            return RasterStatus::Cancelled;
-        }
-
-        std::uint64_t shadedPixels = 0;
-        if(settings.GpuPresentation)
-        {
-            GpuPool.erase(std::remove_if(GpuPool.begin(),GpuPool.end(),[&](const auto& item){return item.use_count()==1 && (item->Width!=target.Width() || item->Height!=target.Height());}),GpuPool.end());
-            std::shared_ptr<GpuSurface> surface;
-            for(auto& item:GpuPool)if(item.use_count()==1){surface=item;break;}
-            if(!surface)
+            else
             {
-                surface=std::make_shared<GpuSurface>();surface->Width=target.Width();surface->Height=target.Height();
-                MTLTextureDescriptor* desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:target.Width() height:target.Height() mipmapped:NO];
-                desc.storageMode=MTLStorageModePrivate;desc.usage=MTLTextureUsageShaderWrite|MTLTextureUsageShaderRead;
-                surface->Texture=[Device newTextureWithDescriptor:desc];
-                if(!surface->Texture)throw std::runtime_error("Metal failed to allocate raster presentation texture");
-                GpuPool.push_back(surface);
-            }
-            id<MTLCommandBuffer> command=[Queue commandBuffer];id<MTLComputeCommandEncoder> encoder=[command computeCommandEncoder];
-            [encoder setComputePipelineState:PresentPipeline];
-            [encoder setBuffer:buffers.OutputColors offset:0 atIndex:0];[encoder setBuffer:buffers.OutputDepths offset:0 atIndex:1];
-            [encoder setBytes:&constants length:sizeof(constants) atIndex:2];[encoder setTexture:surface->Texture atIndex:0];
-            [encoder dispatchThreads:MTLSizeMake(target.Width(),target.Height(),1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];[encoder endEncoding];
-            std::string error;if(!CommitAndWait(command,error))throw std::runtime_error(error);
-            target.GpuColor=std::make_shared<Renderer::GpuImage>();target.GpuColor->Backend=Renderer::RHIBackend::Metal;
-            target.GpuColor->NativeTexture=surface->Texture;target.GpuColor->Owner=surface;
-        }
-        else
-        {
-        const float* colors =
-            static_cast<const float*>([buffers.OutputColors contents]);
-        const float* depths =
-            static_cast<const float*>([buffers.OutputDepths contents]);
-        if (colors == nullptr || depths == nullptr)
-        {
-            throw std::runtime_error(
-                "Metal raster output buffers are not CPU-visible");
-        }
+                const float* colors = static_cast<const float*>([buffers.OutputColors contents]);
+                const float* depths = static_cast<const float*>([buffers.OutputDepths contents]);
+                if (colors == nullptr || depths == nullptr)
+                {
+                    throw std::runtime_error("Metal raster output buffers are not CPU-visible");
+                }
 
-        for (std::size_t pixel = 0; pixel < pixelCount; ++pixel)
-        {
-            target.MutableColors()[pixel] = {
-                colors[pixel * 4U],
-                colors[pixel * 4U + 1U],
-                colors[pixel * 4U + 2U],
-                colors[pixel * 4U + 3U]};
-            target.MutableDepths()[pixel] = depths[pixel];
-            if (std::isfinite(depths[pixel]) &&
-                depths[pixel] >= 0.0f &&
-                depths[pixel] <= 1.0f)
+                for (std::size_t pixel = 0; pixel < pixelCount; ++pixel)
+                {
+                    target.MutableColors()[pixel] = {colors[pixel * 4U], colors[pixel * 4U + 1U],
+                                                     colors[pixel * 4U + 2U], colors[pixel * 4U + 3U]};
+                    target.MutableDepths()[pixel] = depths[pixel];
+                    if (std::isfinite(depths[pixel]) && depths[pixel] >= 0.0f && depths[pixel] <= 1.0f)
+                    {
+                        ++shadedPixels;
+                    }
+                }
+
+                Detail::ApplyGpuSelectionOutline(mainScene, gpuSettings, target, externalCancellation,
+                                                 backendCancellation);
+            }
+            if (Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
             {
-                ++shadedPixels;
+                return RasterStatus::Cancelled;
             }
+
+            statistics.InputTriangles = scene.Triangles.size();
+            statistics.PostClipTriangles = mainScene.Triangles.size();
+            statistics.ShadedFragments = shadedPixels;
+            statistics.DispatchedTiles = static_cast<std::uint64_t>(mainBins.TilesX) * mainBins.TilesY +
+                                         static_cast<std::uint64_t>(shadowBins.TilesX) * shadowBins.TilesY;
+            statistics.WorkerThreads = 0;
+            statistics.ComputeGroups =
+                std::uint64_t((target.Width() + 7) / 8) * ((target.Height() + 7) / 8) +
+                (generateShadowMap ? std::uint64_t((shadowWidth + 7) / 8) * ((shadowHeight + 7) / 8) : 0);
+            statistics.ComputeInvocations = statistics.ComputeGroups * 64;
+            statistics.ExecutionPath =
+                "Native Metal compute, 16x16 bins=" + std::to_string(mainBins.TilesX * mainBins.TilesY) +
+                ", refs=" + std::to_string(mainBins.TriangleIndices.size()) +
+                ", max-list=" + std::to_string(mainBins.MaximumListLength) +
+                (generateShadowMap      ? ", GPU shadow-depth pass"
+                 : hasExternalShadowMap ? ", uploaded shadow map"
+                                        : "") +
+                ", device=" + DeviceName;
+            statistics.RasterMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rasterBegin).count();
+            return RasterStatus::Completed;
         }
 
-        Detail::ApplyGpuSelectionOutline(mainScene, gpuSettings, target,
-            externalCancellation, backendCancellation);
-        }
-        if (Detail::IsGpuRasterCancelled(externalCancellation, backendCancellation))
-            return RasterStatus::Cancelled;
-
-        statistics.InputTriangles = scene.Triangles.size();
-        statistics.PostClipTriangles = mainScene.Triangles.size();
-        statistics.ShadedFragments = shadedPixels;
-        statistics.DispatchedTiles =
-            static_cast<std::uint64_t>(mainBins.TilesX) *
-                mainBins.TilesY +
-            static_cast<std::uint64_t>(shadowBins.TilesX) *
-                shadowBins.TilesY;
-        statistics.WorkerThreads = 0;
-        statistics.ComputeGroups=std::uint64_t((target.Width()+7)/8)*((target.Height()+7)/8) +
-            (generateShadowMap?std::uint64_t((shadowWidth+7)/8)*((shadowHeight+7)/8):0);
-        statistics.ComputeInvocations=statistics.ComputeGroups*64;
-        statistics.ExecutionPath =
-            "Native Metal compute, 16x16 bins=" +
-            std::to_string(mainBins.TilesX * mainBins.TilesY) +
-            ", refs=" +
-            std::to_string(mainBins.TriangleIndices.size()) +
-            ", max-list=" +
-            std::to_string(mainBins.MaximumListLength) +
-            (generateShadowMap
-                 ? ", GPU shadow-depth pass"
-                 : hasExternalShadowMap
-                       ? ", uploaded shadow map"
-                       : "") +
-            ", device=" +
-            DeviceName;
-        statistics.RasterMilliseconds =
-            std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - rasterBegin)
-                .count();
-        return RasterStatus::Completed;
-    }
-
-    Detail::ExecutionGate Execution;
-    Detail::StatisticsStore Statistics;
-    mutable std::mutex StateMutex;
-    std::string Error;
-    std::string DeviceName;
-    bool NativeAvailable = false;
-    struct GpuSurface
-    {
-        id<MTLTexture> Texture=nil;
-        std::uint32_t Width=0,Height=0;
-        ~GpuSurface(){ReleaseObject(Texture);}
+        Detail::ExecutionGate Execution;
+        Detail::StatisticsStore Statistics;
+        mutable std::mutex StateMutex;
+        std::string Error;
+        std::string DeviceName;
+        bool NativeAvailable = false;
+        struct GpuSurface
+        {
+            id<MTLTexture> Texture = nil;
+            std::uint32_t Width = 0, Height = 0;
+            ~GpuSurface()
+            {
+                ReleaseObject(Texture);
+            }
+        };
+        std::vector<std::shared_ptr<GpuSurface>> GpuPool;
+        id<MTLComputePipelineState> PresentPipeline = nil;
+        id<MTLDevice> Device = nil;
+        id<MTLCommandQueue> Queue = nil;
+        id<MTLComputePipelineState> ShadowPipeline = nil;
+        id<MTLComputePipelineState> RasterPipeline = nil;
     };
-    std::vector<std::shared_ptr<GpuSurface>> GpuPool;
-    id<MTLComputePipelineState> PresentPipeline = nil;
-    id<MTLDevice> Device = nil;
-    id<MTLCommandQueue> Queue = nil;
-    id<MTLComputePipelineState> ShadowPipeline = nil;
-    id<MTLComputePipelineState> RasterPipeline = nil;
-};
 
-MetalRasterRHI::MetalRasterRHI()
-    : Context_(std::make_unique<Context>())
-{
-    (void)Initialize({});
-}
-
-MetalRasterRHI::~MetalRasterRHI()
-{
-    Shutdown();
-}
-
-bool MetalRasterRHI::Initialize(const RasterRHICreateInfo& createInfo)
-{
-    Shutdown();
-    std::string error;
-    bool available = false;
-    @autoreleasepool
+    MetalRasterRHI::MetalRasterRHI() : Context_(std::make_unique<Context>())
     {
-        available = Context_->InitializeNative(error);
+        (void)Initialize({});
     }
-    {
-        std::lock_guard<std::mutex> lock(Context_->StateMutex);
-        Context_->NativeAvailable = available;
-        Context_->Error = std::move(error);
-    }
-    if (!available)
-    {
-        return false;
-    }
-    return Context_->Execution.Initialize(createInfo.WorkerThreads);
-}
 
-void MetalRasterRHI::Shutdown() noexcept
-{
-    Context_->Execution.Shutdown();
+    MetalRasterRHI::~MetalRasterRHI()
     {
-        std::lock_guard<std::mutex> lock(Context_->StateMutex);
-        Context_->NativeAvailable = false;
+        Shutdown();
+    }
+
+    bool MetalRasterRHI::Initialize(const RasterRHICreateInfo& createInfo)
+    {
+        Shutdown();
+        std::string error;
+        bool available = false;
         @autoreleasepool
         {
-            Context_->ShutdownNative();
+            available = Context_->InitializeNative(error);
         }
-    }
-}
-
-bool MetalRasterRHI::IsInitialized() const noexcept
-{
-    std::lock_guard<std::mutex> lock(Context_->StateMutex);
-    return Context_->NativeAvailable &&
-           Context_->Execution.IsInitialized();
-}
-
-RasterBackend MetalRasterRHI::Backend() const noexcept
-{
-    return RasterBackend::Metal;
-}
-
-std::string_view MetalRasterRHI::Name() const noexcept
-{
-    return "Metal Compute Raster";
-}
-
-RasterBackendCapabilities MetalRasterRHI::Capabilities() const
-{
-    std::lock_guard<std::mutex> lock(Context_->StateMutex);
-    return {
-        RasterBackend::Metal,
-        Context_->NativeAvailable,
-        Context_->NativeAvailable,
-        8,
-        8,
-        Context_->NativeAvailable
-            ? "Native Metal tiled compute raster and shadow kernels on " +
-                  Context_->DeviceName
-            : "Unsupported: " + Context_->Error};
-}
-
-RasterStatus MetalRasterRHI::Render(
-    const RasterScene& scene,
-    const RasterSettings& settings,
-    RenderTarget& target,
-    const RasterCancellationToken& cancellation)
-{
-    Detail::ValidateRenderTarget(target);
-    Context_->ThrowIfNativeUnavailable();
-
-    RasterStatistics statistics;
-    const RasterStatus status = Context_->Execution.Execute(
-        [&](const std::atomic<bool>& backendCancellation)
         {
-            Context_->ThrowIfNativeUnavailable();
+            std::lock_guard<std::mutex> lock(Context_->StateMutex);
+            Context_->NativeAvailable = available;
+            Context_->Error = std::move(error);
+        }
+        if (!available)
+        {
+            return false;
+        }
+        return Context_->Execution.Initialize(createInfo.WorkerThreads);
+    }
+
+    void MetalRasterRHI::Shutdown() noexcept
+    {
+        Context_->Execution.Shutdown();
+        {
+            std::lock_guard<std::mutex> lock(Context_->StateMutex);
+            Context_->NativeAvailable = false;
             @autoreleasepool
             {
-                return Context_->RenderNative(
-                    scene,
-                    settings,
-                    target,
-                    cancellation,
-                    backendCancellation,
-                    statistics);
+                Context_->ShutdownNative();
             }
-        });
-    Context_->Statistics.Set(std::move(statistics));
-    return status;
-}
+        }
+    }
 
-void MetalRasterRHI::Cancel() noexcept
-{
-    Context_->Execution.Cancel();
-}
+    bool MetalRasterRHI::IsInitialized() const noexcept
+    {
+        std::lock_guard<std::mutex> lock(Context_->StateMutex);
+        return Context_->NativeAvailable && Context_->Execution.IsInitialized();
+    }
 
-void MetalRasterRHI::WaitIdle() noexcept
-{
-    Context_->Execution.WaitIdle();
-}
+    RasterBackend MetalRasterRHI::Backend() const noexcept
+    {
+        return RasterBackend::Metal;
+    }
 
-RasterStatistics MetalRasterRHI::LastStatistics() const
-{
-    return Context_->Statistics.Get();
-}
+    std::string_view MetalRasterRHI::Name() const noexcept
+    {
+        return "Metal Compute Raster";
+    }
+
+    RasterBackendCapabilities MetalRasterRHI::Capabilities() const
+    {
+        std::lock_guard<std::mutex> lock(Context_->StateMutex);
+        return {RasterBackend::Metal,
+                Context_->NativeAvailable,
+                Context_->NativeAvailable,
+                8,
+                8,
+                Context_->NativeAvailable
+                    ? "Native Metal tiled compute raster and shadow kernels on " + Context_->DeviceName
+                    : "Unsupported: " + Context_->Error};
+    }
+
+    RasterStatus MetalRasterRHI::Render(const RasterScene& scene, const RasterSettings& settings, RenderTarget& target,
+                                        const RasterCancellationToken& cancellation)
+    {
+        Detail::ValidateRenderTarget(target);
+        Context_->ThrowIfNativeUnavailable();
+
+        RasterStatistics statistics;
+        const RasterStatus status = Context_->Execution.Execute(
+            [&](const std::atomic<bool>& backendCancellation)
+            {
+                Context_->ThrowIfNativeUnavailable();
+                @autoreleasepool
+                {
+                    return Context_->RenderNative(scene, settings, target, cancellation, backendCancellation,
+                                                  statistics);
+                }
+            });
+        Context_->Statistics.Set(std::move(statistics));
+        return status;
+    }
+
+    void MetalRasterRHI::Cancel() noexcept
+    {
+        Context_->Execution.Cancel();
+    }
+
+    void MetalRasterRHI::WaitIdle() noexcept
+    {
+        Context_->Execution.WaitIdle();
+    }
+
+    RasterStatistics MetalRasterRHI::LastStatistics() const
+    {
+        return Context_->Statistics.Get();
+    }
 
 } // namespace Evans::Rasterizer

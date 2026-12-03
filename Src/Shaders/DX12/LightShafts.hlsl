@@ -21,19 +21,33 @@ Texture2D<float> OpaqueDepth : register(t1);
 Texture2D<float4> OccludedDisk : register(t2);
 static const uint DiskPass = 0;
 static const float MaximumStoredRadiance = 65504.0;
-struct RasterVertex { float4 Position : SV_Position; };
+struct RasterVertex
+{
+    float4 Position : SV_Position;
+};
 
 RasterVertex VSMain(uint vertexId : SV_VertexID)
 {
     const float OuterTriangleCoordinate = 3.0;
     float2 position = float2(-1.0, -1.0);
-    if (vertexId == 1) position.x = OuterTriangleCoordinate;
-    if (vertexId == 2) position.y = OuterTriangleCoordinate;
-    RasterVertex result; result.Position = float4(position, 0.0, 1.0); return result;
+    if (vertexId == 1)
+    {
+        position.x = OuterTriangleCoordinate;
+    }
+    if (vertexId == 2)
+    {
+        position.y = OuterTriangleCoordinate;
+    }
+    RasterVertex result;
+    result.Position = float4(position, 0.0, 1.0);
+    return result;
 }
 float DiskAt(int2 texel)
 {
-    if (any(texel < int2(0, 0)) || any(texel >= int2(PixelExtent))) return 0.0;
+    if (any(texel < int2(0, 0)) || any(texel >= int2(PixelExtent)))
+    {
+        return 0.0;
+    }
     return OccludedDisk.Load(int3(texel, 0)).x;
 }
 float ReconstructDisk(float2 uv)
@@ -44,8 +58,9 @@ float ReconstructDisk(float2 uv)
     int2 base = int2(floor(coordinate));
     float2 fraction = frac(coordinate);
     float4 weights = float4((1.0 - fraction.x) * (1.0 - fraction.y), fraction.x * (1.0 - fraction.y),
-        (1.0 - fraction.x) * fraction.y, fraction.x * fraction.y);
-    return dot(weights, float4(DiskAt(base), DiskAt(base + int2(1, 0)), DiskAt(base + int2(0, 1)), DiskAt(base + int2(1, 1))));
+                            (1.0 - fraction.x) * fraction.y, fraction.x * fraction.y);
+    return dot(weights,
+               float4(DiskAt(base), DiskAt(base + int2(1, 0)), DiskAt(base + int2(0, 1)), DiskAt(base + int2(1, 1))));
 }
 float4 PSMain(RasterVertex input) : SV_Target0
 {
@@ -64,7 +79,10 @@ float4 PSMain(RasterVertex input) : SV_Target0
         return float4(disk, 0.0, 0.0, 1.0);
     }
     float4 opaque = OpaqueRadiance.Load(int3(texel, 0));
-    if (VisibleSource == 0) return opaque;
+    if (VisibleSource == 0)
+    {
+        return opaque;
+    }
     float integral = 0.0;
     float interval = 1.0 / float(RadialSamples);
     float2 towardSource = LightCenter - uv;

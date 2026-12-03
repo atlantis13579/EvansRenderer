@@ -11,15 +11,17 @@ struct PostConstants
     float4 NprHatch;
     float4 NprTone;
 };
-struct ScreenVertex { float4 Position [[position]]; };
+struct ScreenVertex
+{
+    float4 Position [[position]];
+};
 vertex ScreenVertex PostVertexMain(uint id [[vertex_id]])
 {
-    float2 corner = id == 0 ? float2(-1.0, -1.0) :
-        id == 1 ? float2(3.0, -1.0) : float2(-1.0, 3.0);
+    float2 corner = id == 0 ? float2(-1.0, -1.0) : id == 1 ? float2(3.0, -1.0) : float2(-1.0, 3.0);
     return {float4(corner, 0.0, 1.0)};
 }
-fragment float4 PostFragmentMain(ScreenVertex input [[stage_in]],
-    constant PostConstants& parameters [[buffer(0)]], texture2d<float> scene [[texture(0)]])
+fragment float4 PostFragmentMain(ScreenVertex input [[stage_in]], constant PostConstants& parameters [[buffer(0)]],
+                                 texture2d<float> scene [[texture(0)]])
 {
     constexpr sampler LinearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
     float2 extent = 1.0 / parameters.InverseExtentStrengths.xy;

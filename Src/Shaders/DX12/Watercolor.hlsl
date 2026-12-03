@@ -12,7 +12,10 @@ cbuffer PostConstants : register(b0)
     float4 Painterly;
 };
 Texture2D<float4> SceneColor : register(t0);
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint id : SV_VertexID)
 {
     float2 corner = float2((id << 1u) & 2u, id & 2u);
@@ -34,8 +37,7 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
     float sigma = max(float(radius) * 0.7f, 0.7f);
     float3 sum = 0;
     float weightSum = 0;
-    [loop] for (int y = -radius; y <= radius; ++y)
-    [loop] for (int x = -radius; x <= radius; ++x)
+    [loop] for (int y = -radius; y <= radius; ++y)[loop] for (int x = -radius; x <= radius; ++x)
     {
         float3 sampleColor = At(pixel + int2(x, y), extent);
         float3 difference = sampleColor - center.rgb;

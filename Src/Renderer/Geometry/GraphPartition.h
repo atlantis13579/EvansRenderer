@@ -19,7 +19,7 @@ namespace Evans::Renderer
     struct GraphPartitionResult
     {
         std::vector<std::vector<std::uint32_t>> Parts;
-        std::uint64_t CutWeight=0; // Each undirected cut edge is counted once.
+        std::uint64_t CutWeight = 0; // Each undirected cut edge is counted once.
     };
 
     // Project-local Riemann/METIS adaptation. Multilevel coarsening and
@@ -27,6 +27,6 @@ namespace Evans::Renderer
     // callers must enforce hard payload limits separately. Parts and members
     // are nonempty and canonically ordered. An empty graph has offsets {0}
     // and accepts zero parts. Failure leaves output unchanged.
-    bool PartitionWeightedGraph(const PartitionGraph& graph,std::uint32_t partCount,
-        GraphPartitionResult& output,std::string& error);
-}
+    bool PartitionWeightedGraph(const PartitionGraph& graph, std::uint32_t partCount, GraphPartitionResult& output,
+                                std::string& error);
+} // namespace Evans::Renderer

@@ -13,12 +13,12 @@ namespace Evans::Renderer
     struct alignas(16) LumenHairReceiverFrame
     {
         LumenTranslucencyFrame Volume;
-        Float4 RootTint,TipTint; // Root W: fiber intensity; tip W reserved.
-        Float4 Ambient; // Fallback ambient RGB, including its scalar strength; W=0.
+        Float4 RootTint, TipTint; // Root W: fiber intensity; tip W reserved.
+        Float4 Ambient;           // Fallback ambient RGB, including its scalar strength; W=0.
         Float4 ClipPlane;
     };
-    static_assert(sizeof(LumenHairReceiverFrame)==240 && offsetof(LumenHairReceiverFrame,RootTint)==176,
-        "Lumen fiber receiver uniform ABI changed");
+    static_assert(sizeof(LumenHairReceiverFrame) == 240 && offsetof(LumenHairReceiverFrame, RootTint) == 176,
+                  "Lumen fiber receiver uniform ABI changed");
 
     // The primary draw defers ambient when this receiver is requested. A private
     // HDR target stores the replacement indirect component, including fallback.
@@ -26,7 +26,7 @@ namespace Evans::Renderer
     // ownership. Resolve this target before composing it with post-processed HDR.
     // Rejected support retains the matching ambient fraction, without bright
     // probe renormalization. Failure leaves output unchanged.
-    bool BuildLumenHairReceiverFrame(const LumenTranslucencyFrame&,
-        const Techniques::HairFurSettings&,const LightingState&,Float4 clipPlane,
-        LumenHairReceiverFrame&,std::string& error);
-}
+    bool BuildLumenHairReceiverFrame(const LumenTranslucencyFrame&, const Techniques::HairFurSettings&,
+                                     const LightingState&, Float4 clipPlane, LumenHairReceiverFrame&,
+                                     std::string& error);
+} // namespace Evans::Renderer

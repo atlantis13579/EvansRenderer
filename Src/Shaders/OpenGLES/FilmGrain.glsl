@@ -7,8 +7,9 @@ precision highp int;
 void main()
 {
     const float OversizedCorner = 3.0;
-    vec2 position = gl_VertexID == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexID == 1 ? vec2(OversizedCorner, -1.0) : vec2(-1.0, OversizedCorner);
+    vec2 position = gl_VertexID == 0   ? vec2(-1.0, -1.0)
+                    : gl_VertexID == 1 ? vec2(OversizedCorner, -1.0)
+                                       : vec2(-1.0, OversizedCorner);
     gl_Position = vec4(position, 0.0, 1.0);
 }
 #else
@@ -25,12 +26,12 @@ const float SrgbExponent = 2.4;
 vec3 Encode(vec3 value)
 {
     return mix(SrgbPowerScale * pow(max(value, vec3(0.0)), vec3(1.0 / SrgbExponent)) - SrgbPowerOffset,
-        value * SrgbLinearScale, lessThanEqual(value, vec3(SrgbLinearThreshold)));
+               value * SrgbLinearScale, lessThanEqual(value, vec3(SrgbLinearThreshold)));
 }
 vec3 Decode(vec3 value)
 {
-    return mix(pow((value + SrgbPowerOffset) / SrgbPowerScale, vec3(SrgbExponent)),
-        value / SrgbLinearScale, lessThanEqual(value, vec3(SrgbEncodedThreshold)));
+    return mix(pow((value + SrgbPowerOffset) / SrgbPowerScale, vec3(SrgbExponent)), value / SrgbLinearScale,
+               lessThanEqual(value, vec3(SrgbEncodedThreshold)));
 }
 void main()
 {

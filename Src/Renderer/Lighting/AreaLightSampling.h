@@ -29,15 +29,19 @@ namespace Evans::Renderer
     // The caller must pass authored lights, never a previous prepared result.
     class PreparedAreaLighting
     {
-    public:
-        [[nodiscard]] bool Prepare(const LightingState& authored, Techniques::AreaLightSettings settings, std::string& error);
-        [[nodiscard]] const LightingState& GetLighting() const noexcept { return Lighting; }
+      public:
+        [[nodiscard]] bool Prepare(const LightingState& authored, Techniques::AreaLightSettings settings,
+                                   std::string& error);
+        [[nodiscard]] const LightingState& GetLighting() const noexcept
+        {
+            return Lighting;
+        }
         void Reset() noexcept;
 
-    private:
+      private:
         LightingState Lighting, PreviousAuthored;
         Techniques::AreaLightSettings PreviousSettings;
         std::shared_ptr<const SceneLightCollection> PreparedLights;
         bool HasPrevious = false;
     };
-}
+} // namespace Evans::Renderer

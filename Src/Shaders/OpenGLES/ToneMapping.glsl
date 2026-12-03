@@ -10,8 +10,7 @@ out vec2 ScreenUV;
 void main()
 {
     const float FarCorner = 3.0;
-    vec2 p = gl_VertexID == 0 ? vec2(-1.0) :
-        gl_VertexID == 1 ? vec2(FarCorner, -1.0) : vec2(-1.0, FarCorner);
+    vec2 p = gl_VertexID == 0 ? vec2(-1.0) : gl_VertexID == 1 ? vec2(FarCorner, -1.0) : vec2(-1.0, FarCorner);
     ScreenUV = p * 0.5 + 0.5;
     gl_Position = vec4(p, 0.0, 1.0);
 }
@@ -34,8 +33,10 @@ void main()
     vec3 exposed = max(source.rgb, vec3(0.0)) * GradeExposure.z;
     vec3 mapped = exposed / (1.0 + exposed);
     if (PassToneMapping.y == AcesFittedOperator)
+    {
         mapped = (exposed * (ShoulderNumerator * exposed + ToeNumerator)) /
-            (exposed * (ShoulderDenominator * exposed + LinearDenominator) + ToeDenominator);
+                 (exposed * (ShoulderDenominator * exposed + LinearDenominator) + ToeDenominator);
+    }
     OutColor = vec4(clamp(mapped, 0.0, 1.0), source.a);
 }
 #endif

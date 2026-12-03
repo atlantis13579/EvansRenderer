@@ -17,6 +17,7 @@ namespace Evans::Renderer
     // each native API still owns its independent projection/gather shaders.
     // The caller validates inputs and rejects nonfinite radiance before storage.
     [[nodiscard]] Maths::Vector3 EvaluateBakedDiffuse(const SceneRayQuery& scene, const SceneRayHit& hit,
-        const std::vector<SceneLight>& lights, const BakedDiffuseLightingSettings& settings,
-        std::uint64_t& shadowQueries);
-}
+                                                      const std::vector<SceneLight>& lights,
+                                                      const BakedDiffuseLightingSettings& settings,
+                                                      std::uint64_t& shadowQueries);
+} // namespace Evans::Renderer

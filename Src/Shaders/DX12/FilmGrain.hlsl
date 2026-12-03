@@ -24,7 +24,11 @@ static const float TransferSlope = 12.92f;
 static const float TransferScale = 1.055f;
 static const float TransferOffset = 0.055f;
 static const float TransferExponent = 2.4f;
-struct FullscreenOutput { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct FullscreenOutput
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 FullscreenOutput VSMain(uint id : SV_VertexID)
 {
     FullscreenOutput result;
@@ -37,15 +41,15 @@ float3 ToPerceptual(float3 value)
 {
     float3 nonlinear = TransferScale * pow(max(value, 0.0f), 1.0f / TransferExponent) - TransferOffset;
     return float3(value.r <= LinearBreakpoint ? value.r * TransferSlope : nonlinear.r,
-        value.g <= LinearBreakpoint ? value.g * TransferSlope : nonlinear.g,
-        value.b <= LinearBreakpoint ? value.b * TransferSlope : nonlinear.b);
+                  value.g <= LinearBreakpoint ? value.g * TransferSlope : nonlinear.g,
+                  value.b <= LinearBreakpoint ? value.b * TransferSlope : nonlinear.b);
 }
 float3 ToLinear(float3 value)
 {
     float3 nonlinear = pow((value + TransferOffset) / TransferScale, TransferExponent);
     return float3(value.r <= EncodedBreakpoint ? value.r / TransferSlope : nonlinear.r,
-        value.g <= EncodedBreakpoint ? value.g / TransferSlope : nonlinear.g,
-        value.b <= EncodedBreakpoint ? value.b / TransferSlope : nonlinear.b);
+                  value.g <= EncodedBreakpoint ? value.g / TransferSlope : nonlinear.g,
+                  value.b <= EncodedBreakpoint ? value.b / TransferSlope : nonlinear.b);
 }
 float4 PSMain(FullscreenOutput fragment) : SV_TARGET
 {

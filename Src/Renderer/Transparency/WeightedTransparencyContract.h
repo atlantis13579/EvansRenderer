@@ -15,15 +15,16 @@ namespace Evans::Renderer
     // MSAA retains separate accumulations/revealage and resolves per sample.
     struct WeightedTransparencyConstants
     {
-        Float4 Weights; // opacity exponent, depth exponent, depth scale, minimum weight
+        Float4 Weights;      // opacity exponent, depth exponent, depth scale, minimum weight
         ShaderUInt4 Options; // enabled, reserved
     };
     static_assert(sizeof(WeightedTransparencyConstants) == 32, "Weighted transparency uniform layout changed");
-    inline WeightedTransparencyConstants BuildWeightedTransparencyConstants(const Techniques::TransparencySettings& settings)
+    inline WeightedTransparencyConstants BuildWeightedTransparencyConstants(
+        const Techniques::TransparencySettings& settings)
     {
-        const auto sanitized = Techniques::SanitizeTransparencySettings(settings);
+        const Evans::Techniques::TransparencySettings sanitized = Techniques::SanitizeTransparencySettings(settings);
         constexpr float DepthScale = 0.9f;
         constexpr float MinimumWeight = 1.0e-4f;
         return {{sanitized.OpacityExponent, sanitized.DepthExponent, DepthScale, MinimumWeight}, {1, 0, 0, 0}};
     }
-}
+} // namespace Evans::Renderer

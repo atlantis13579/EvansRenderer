@@ -11,7 +11,11 @@ void main()
     gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
 }
 #else
-layout(set = 0, binding = 0, std140) uniform ResolveConstants { uvec4 Counts; } Resolve;
+layout(set = 0, binding = 0, std140) uniform ResolveConstants
+{
+    uvec4 Counts;
+}
+Resolve;
 layout(set = 0, binding = 1) uniform texture2DMS RadianceSamples;
 layout(set = 0, binding = 2) uniform texture2DMS DepthSamples;
 layout(set = 0, binding = 3) uniform texture2DMS DiffuseSamples;
@@ -22,12 +26,16 @@ layout(set = 0, binding = 7) uniform texture2DMS EmissionSamples;
 layout(set = 0, binding = 8) uniform texture2DMS VelocitySamples;
 layout(set = 0, binding = 9) uniform texture2D FilteredRadiance;
 layout(set = 0, binding = 10) uniform sampler NearestSampler;
+layout(set = 0, binding = 11) uniform texture2DMS CoatSheenSamples;
+layout(set = 0, binding = 12) uniform texture2DMS AnisotropySamples;
 #if defined(EVANS_RESOLVE_MATERIAL)
 layout(location = 0) out vec4 Diffuse;
 layout(location = 1) out vec4 Normal;
 layout(location = 2) out vec4 Specular;
 layout(location = 3) out vec4 Ambient;
 layout(location = 4) out vec4 Emission;
+layout(location = 5) out vec4 LobeCoatSheen;
+layout(location = 6) out vec4 LobeAnisotropy;
 #elif !defined(EVANS_RESOLVE_DEPTH)
 layout(location = 0) out vec4 Color;
 #endif
@@ -39,7 +47,11 @@ int ClosestSurface(ivec2 pixel, out float depth)
     for (int index = 1; index < int(Resolve.Counts.x); ++index)
     {
         float candidate = texelFetch(sampler2DMS(DepthSamples, NearestSampler), pixel, index).r;
-        if (candidate < depth) { depth = candidate; selected = index; }
+        if (candidate < depth)
+        {
+            depth = candidate;
+            selected = index;
+        }
     }
     return selected;
 }
@@ -57,6 +69,8 @@ void main()
     Specular = texelFetch(sampler2DMS(SpecularSamples, NearestSampler), pixel, selected);
     Ambient = texelFetch(sampler2DMS(AmbientSamples, NearestSampler), pixel, selected);
     Emission = texelFetch(sampler2DMS(EmissionSamples, NearestSampler), pixel, selected);
+    LobeCoatSheen = texelFetch(sampler2DMS(CoatSheenSamples, NearestSampler), pixel, selected);
+    LobeAnisotropy = texelFetch(sampler2DMS(AnisotropySamples, NearestSampler), pixel, selected);
 #elif defined(EVANS_RESOLVE_DEPTH)
     gl_FragDepth = nearestDepth;
 #else
@@ -69,7 +83,9 @@ void main()
 #else
     vec4 sum = vec4(0.0);
     for (int index = 0; index < int(Resolve.Counts.x); ++index)
+    {
         sum += texelFetch(sampler2DMS(RadianceSamples, NearestSampler), pixel, index);
+    }
     Color = sum / float(Resolve.Counts.x);
 #endif
 }

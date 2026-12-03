@@ -46,7 +46,10 @@ static const float FilterWeightEpsilon = 1.0e-7f;
 static const float2 RotationPixelDirection = float2(0.06711056f, 0.00583715f);
 static const float RotationScale = 52.9829189f;
 
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint vertexId : SV_VertexID)
 {
     float2 corner = float2((vertexId << 1u) & 2u, vertexId & 2u);
@@ -57,9 +60,15 @@ ScreenVertex VSMain(uint vertexId : SV_VertexID)
 
 bool NormalizeVector(inout float3 value)
 {
-    if (!all(isfinite(value))) return false;
+    if (!all(isfinite(value)))
+    {
+        return false;
+    }
     float scale = max(abs(value.x), max(abs(value.y), abs(value.z)));
-    if (scale <= 0.0f) return false;
+    if (scale <= 0.0f)
+    {
+        return false;
+    }
     value /= scale;
     value *= rsqrt(dot(value, value));
     return true;
@@ -68,10 +77,12 @@ bool NormalizeVector(inout float3 value)
 bool ReconstructPosition(float2 pixel, float depth, out float3 position)
 {
     float2 uv = (pixel + TexelCenter) * ViewportRadiusBias.xy;
-    float4 homogeneous = mul(InverseViewProjection,
-        float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, depth, 1.0f));
+    float4 homogeneous = mul(InverseViewProjection, float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, depth, 1.0f));
     position = 0.0f;
-    if (!isfinite(homogeneous.w) || abs(homogeneous.w) < HomogeneousEpsilon) return false;
+    if (!isfinite(homogeneous.w) || abs(homogeneous.w) < HomogeneousEpsilon)
+    {
+        return false;
+    }
     position = homogeneous.xyz / homogeneous.w;
     return all(isfinite(position));
 }
@@ -82,21 +93,27 @@ bool ReadSurface(int2 pixel, out float depth, out float3 position, out float3 no
     float4 materialNormal = NormalRoughness.Load(int3(pixel, 0));
     position = 0.0f;
     normal = materialNormal.xyz;
-    if (depth >= ClearDepth || materialNormal.w < 0.0f || !NormalizeVector(normal)) return false;
+    if (depth >= ClearDepth || materialNormal.w < 0.0f || !NormalizeVector(normal))
+    {
+        return false;
+    }
     return ReconstructPosition(float2(pixel), depth, position);
 }
 
 float SignedArcPrimitive(float angle, float normalView, float normalTangent)
 {
     float twiceAngle = 2.0f * angle;
-    float primitive = IntegralScale * (normalView * (1.0f - cos(twiceAngle))
-        + normalTangent * (twiceAngle - sin(twiceAngle)));
+    float primitive =
+        IntegralScale * (normalView * (1.0f - cos(twiceAngle)) + normalTangent * (twiceAngle - sin(twiceAngle)));
     return sign(angle) * primitive;
 }
 
 float IntegrateSlice(float lower, float upper, float normalView, float normalTangent)
 {
-    if (normalView == 0.0f && normalTangent == 0.0f) return 0.0f;
+    if (normalView == 0.0f && normalTangent == 0.0f)
+    {
+        return 0.0f;
+    }
     float normalAngle = atan2(normalTangent, normalView);
     float result = 0.0f;
     // Intersect with every positive-cosine interval that can overlap [-pi, pi].
@@ -107,14 +124,16 @@ float IntegrateSlice(float lower, float upper, float normalView, float normalTan
         float clippedLower = max(lower, windowCenter - HalfPi);
         float clippedUpper = min(upper, windowCenter + HalfPi);
         if (clippedUpper > clippedLower)
-            result += SignedArcPrimitive(clippedUpper, normalView, normalTangent)
-                - SignedArcPrimitive(clippedLower, normalView, normalTangent);
+        {
+            result += SignedArcPrimitive(clippedUpper, normalView, normalTangent) -
+                      SignedArcPrimitive(clippedLower, normalView, normalTangent);
+        }
     }
     return result;
 }
 
-float SearchHorizon(int2 pixel, int2 extent, float3 center, float3 normal,
-    float3 viewDirection, float3 tangent, float side)
+float SearchHorizon(int2 pixel, int2 extent, float3 center, float3 normal, float3 viewDirection, float3 tangent,
+                    float side)
 {
     float radius = ViewportRadiusBias.z;
     float radiusSquared = radius * radius;
@@ -125,35 +144,65 @@ float SearchHorizon(int2 pixel, int2 extent, float3 center, float3 normal,
         float fraction = float(step) / StepsPerSide;
         float radialDistance = radius * fraction * fraction;
         float4 clip = mul(ViewProjection, float4(center + side * tangent * radialDistance, 1.0f));
-        if (!all(isfinite(clip)) || clip.w <= HomogeneousEpsilon) continue;
+        if (!all(isfinite(clip)) || clip.w <= HomogeneousEpsilon)
+        {
+            continue;
+        }
         float2 uv = clip.xy / clip.w * float2(TexelCenter, -TexelCenter) + TexelCenter;
-        if (any(uv < 0.0f) || any(uv >= 1.0f)) continue;
+        if (any(uv < 0.0f) || any(uv >= 1.0f))
+        {
+            continue;
+        }
         int2 samplePixel = int2(floor(uv * float2(extent)));
-        if (all(samplePixel == previousPixel)) continue;
+        if (all(samplePixel == previousPixel))
+        {
+            continue;
+        }
         previousPixel = samplePixel;
-        if (all(samplePixel == pixel)) continue;
+        if (all(samplePixel == pixel))
+        {
+            continue;
+        }
         float depth = OpaqueDepth.Load(int3(samplePixel, 0));
         float3 samplePosition;
-        if (depth >= ClearDepth || !ReconstructPosition(float2(samplePixel), depth, samplePosition)) continue;
+        if (depth >= ClearDepth || !ReconstructPosition(float2(samplePixel), depth, samplePosition))
+        {
+            continue;
+        }
         float3 delta = samplePosition - center;
         float distanceSquared = dot(delta, delta);
-        if (!isfinite(distanceSquared) || distanceSquared >= radiusSquared) continue;
+        if (!isfinite(distanceSquared) || distanceSquared >= radiusSquared)
+        {
+            continue;
+        }
         float distance = sqrt(distanceSquared);
         float worldHeight = dot(normal, delta);
         // Allow one binary16 ULP, including truncating render-target conversion.
         // Normalization bounds the resulting tangent slope by q/(1-q).
-        if (worldHeight <= ViewportRadiusBias.w + distance * NormalEncodingSlopeBound) continue;
+        if (worldHeight <= ViewportRadiusBias.w + distance * NormalEncodingSlopeBound)
+        {
+            continue;
+        }
         float alongTangent = dot(delta, tangent);
-        if (side * alongTangent <= 0.0f) continue;
+        if (side * alongTangent <= 0.0f)
+        {
+            continue;
+        }
         float2 sliceDelta = float2(dot(delta, viewDirection), alongTangent);
         float2 projectedNormal = float2(dot(normal, viewDirection), dot(normal, tangent));
         // Preserve signed surface height when snapping moves the sample out of
         // this slice. The omitted common divisor does not change the angle.
-        sliceDelta = sliceDelta * dot(projectedNormal, projectedNormal)
-            + projectedNormal * (worldHeight - dot(projectedNormal, sliceDelta));
-        if (side * sliceDelta.y <= 0.0f) continue;
+        sliceDelta = sliceDelta * dot(projectedNormal, projectedNormal) +
+                     projectedNormal * (worldHeight - dot(projectedNormal, sliceDelta));
+        if (side * sliceDelta.y <= 0.0f)
+        {
+            continue;
+        }
         float scale = max(abs(sliceDelta.x), abs(sliceDelta.y));
-        if (!isfinite(scale) || scale <= 0.0f) continue;
+        if (!isfinite(scale) || scale <= 0.0f)
+        {
+            continue;
+        }
         sliceDelta /= scale;
         float cosine = sliceDelta.x * rsqrt(dot(sliceDelta, sliceDelta));
         float fade = 1.0f - smoothstep(radius * RadiusFadeStartFraction, radius, distance);
@@ -166,14 +215,23 @@ float SearchHorizon(int2 pixel, int2 extent, float3 center, float3 normal,
 float GroundTruthVisibility(int2 pixel, int2 extent, float depth, float3 center, float3 normal)
 {
     float3 nearPoint, middlePoint, neighboringPoint;
-    if (!ReconstructPosition(float2(pixel), 0.0f, nearPoint)
-        || !ReconstructPosition(float2(pixel), InteriorClipDepth, middlePoint)
-        || !ReconstructPosition(float2(pixel) + float2(1.0f, 0.0f), depth, neighboringPoint)) return 1.0f;
+    if (!ReconstructPosition(float2(pixel), 0.0f, nearPoint) ||
+        !ReconstructPosition(float2(pixel), InteriorClipDepth, middlePoint) ||
+        !ReconstructPosition(float2(pixel) + float2(1.0f, 0.0f), depth, neighboringPoint))
+    {
+        return 1.0f;
+    }
     float3 viewDirection = nearPoint - middlePoint;
-    if (!NormalizeVector(viewDirection)) return 1.0f;
+    if (!NormalizeVector(viewDirection))
+    {
+        return 1.0f;
+    }
     float3 firstTangent = neighboringPoint - center;
     firstTangent -= viewDirection * dot(firstTangent, viewDirection);
-    if (!NormalizeVector(firstTangent)) return 1.0f;
+    if (!NormalizeVector(firstTangent))
+    {
+        return 1.0f;
+    }
     float3 secondTangent = cross(firstTangent, viewDirection);
     float rotation = frac(RotationScale * frac(dot(float2(pixel), RotationPixelDirection)));
     float visibleIntegral = 0.0f, baselineIntegral = 0.0f;
@@ -190,7 +248,10 @@ float GroundTruthVisibility(int2 pixel, int2 extent, float depth, float3 center,
         visibleIntegral += IntegrateSlice(lower, upper, normalView, normalTangent);
         baselineIntegral += IntegrateSlice(-Pi, Pi, normalView, normalTangent);
     }
-    if (baselineIntegral <= MinimumBaselineIntegral) return 1.0f;
+    if (baselineIntegral <= MinimumBaselineIntegral)
+    {
+        return 1.0f;
+    }
     return saturate(1.0f - ForwardIntensity.w * (1.0f - visibleIntegral / baselineIntegral));
 }
 
@@ -204,7 +265,10 @@ float BilateralVisibility(int2 pixel, int2 extent, float3 center, float3 normal)
         int2 neighbor = clamp(pixel + axis * offset, int2(0, 0), extent - 1);
         float depth;
         float3 position, neighborNormal;
-        if (!ReadSurface(neighbor, depth, position, neighborNormal)) continue;
+        if (!ReadSurface(neighbor, depth, position, neighborNormal))
+        {
+            continue;
+        }
         float difference = dot(position - center, ForwardIntensity.xyz);
         float spatialWeight = exp(-float(offset * offset) / (2.0f * SpatialSigma * SpatialSigma));
         float depthWeight = exp(-difference * difference / (2.0f * depthSigma * depthSigma));
@@ -218,7 +282,9 @@ float BilateralVisibility(int2 pixel, int2 extent, float3 center, float3 normal)
 float4 PSMain(ScreenVertex fragment) : SV_TARGET
 {
     if (ForwardIntensity.w <= 0.0f)
+    {
         return float4(Options.x == CompositePass ? 0.0f : 1.0f, 0.0f, 0.0f, 0.0f);
+    }
     int2 pixel = int2(fragment.Position.xy);
     uint width, height;
     OpaqueDepth.GetDimensions(width, height);
@@ -227,10 +293,17 @@ float4 PSMain(ScreenVertex fragment) : SV_TARGET
     float3 center, normal;
     bool valid = ReadSurface(pixel, depth, center, normal);
     if (Options.x == EstimatePass)
+    {
         return float4(valid ? GroundTruthVisibility(pixel, extent, depth, center, normal) : 1.0f, 0.0f, 0.0f, 0.0f);
+    }
     if (Options.x == HorizontalPass || Options.x == VerticalPass)
+    {
         return float4(valid ? BilateralVisibility(pixel, extent, center, normal) : 1.0f, 0.0f, 0.0f, 0.0f);
-    if (!valid) return 0.0f;
+    }
+    if (!valid)
+    {
+        return 0.0f;
+    }
     float visibility = saturate(PreviousVisibility.Load(int3(pixel, 0)).r);
     return float4(AmbientMetallic.Load(int3(pixel, 0)).rgb * (1.0f - visibility), 0.0f);
 }

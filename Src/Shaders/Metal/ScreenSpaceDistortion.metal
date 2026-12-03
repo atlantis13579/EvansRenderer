@@ -9,16 +9,20 @@ struct PostConstants
     uint4 GrainSeedReserved;
     float4 DistortionStrengthRadiusWeights;
 };
-struct ScreenVertex { float4 Position [[position]]; };
+struct ScreenVertex
+{
+    float4 Position [[position]];
+};
 vertex ScreenVertex PostVertexMain(uint vertexId [[vertex_id]])
 {
     const float FullscreenExtent = 3.0;
-    float2 corner = vertexId == 0 ? float2(-1.0, -1.0) :
-        vertexId == 1 ? float2(FullscreenExtent, -1.0) : float2(-1.0, FullscreenExtent);
+    float2 corner = vertexId == 0   ? float2(-1.0, -1.0)
+                    : vertexId == 1 ? float2(FullscreenExtent, -1.0)
+                                    : float2(-1.0, FullscreenExtent);
     return {float4(corner, 0.0, 1.0)};
 }
-fragment float4 PostFragmentMain(ScreenVertex stageInput [[stage_in]],
-    constant PostConstants& parameters [[buffer(0)]], texture2d<float> scene [[texture(0)]])
+fragment float4 PostFragmentMain(ScreenVertex stageInput [[stage_in]], constant PostConstants& parameters [[buffer(0)]],
+                                 texture2d<float> scene [[texture(0)]])
 {
     constexpr sampler LinearEdge(coord::normalized, address::clamp_to_edge, filter::linear);
     const float2 LensCenter = float2(0.5);

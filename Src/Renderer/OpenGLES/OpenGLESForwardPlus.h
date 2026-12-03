@@ -14,7 +14,7 @@ namespace Evans::Renderer
     // Buffer tiles retain top-left ordering, independent of native image origin.
     class OpenGLESForwardPlus
     {
-    public:
+      public:
         using ProcLoader = std::function<void*(const char*)>;
         explicit OpenGLESForwardPlus(TiledLightShader shader = TiledLightShader::ForwardPlus);
         ~OpenGLESForwardPlus();
@@ -25,12 +25,14 @@ namespace Evans::Renderer
         void BeginFrame();
         void AbortFrame(); // Hides results; issued GL work remains ordered.
         bool Dispatch(std::uint32_t depth, bool multisample, const Matrix4& camera,
-            const std::vector<ForwardPlusLightBounds>& lights, const ForwardPlusParameters& parameters, std::string& error);
+                      const std::vector<ForwardPlusLightBounds>& lights, const ForwardPlusParameters& parameters,
+                      std::string& error);
         std::uint32_t Headers() const;
         std::uint32_t Indices() const;
         ForwardPlusGrid Grid() const;
-    private:
+
+      private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
     };
-}
+} // namespace Evans::Renderer

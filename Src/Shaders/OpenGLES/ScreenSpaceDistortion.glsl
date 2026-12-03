@@ -8,8 +8,9 @@ precision highp int;
 void main()
 {
     const float TriangleExtent = 3.0;
-    vec2 point = gl_VertexID == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexID == 1 ? vec2(TriangleExtent, -1.0) : vec2(-1.0, TriangleExtent);
+    vec2 point = gl_VertexID == 0   ? vec2(-1.0, -1.0)
+                 : gl_VertexID == 1 ? vec2(TriangleExtent, -1.0)
+                                    : vec2(-1.0, TriangleExtent);
     gl_Position = vec4(point, 0.0, 1.0);
 }
 #else

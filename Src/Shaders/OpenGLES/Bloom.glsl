@@ -8,8 +8,7 @@ out vec2 ScreenUV;
 void main()
 {
     const float FarCorner = 3.0;
-    vec2 p = gl_VertexID == 0 ? vec2(-1.0) :
-        gl_VertexID == 1 ? vec2(FarCorner, -1.0) : vec2(-1.0, FarCorner);
+    vec2 p = gl_VertexID == 0 ? vec2(-1.0) : gl_VertexID == 1 ? vec2(FarCorner, -1.0) : vec2(-1.0, FarCorner);
     ScreenUV = p * 0.5 + 0.5;
     gl_Position = vec4(p, 0.0, 1.0);
 }
@@ -39,22 +38,26 @@ void main()
     {
         vec3 bright = vec3(0.0);
         for (int y = 0; y < 2; ++y)
+        {
             for (int x = 0; x < 2; ++x)
             {
                 vec2 offset = (vec2(x, y) - 0.5) * InverseSourceExtentBloom.xy;
                 bright += max(ReadScene(ScreenUV + offset).rgb - InverseSourceExtentBloom.z, vec3(0.0));
             }
+        }
         const float BoxSampleWeight = 0.25;
         OutColor = vec4(bright * BoxSampleWeight, 1.0);
     }
     else if (PassToneMapping.x == HorizontalPass || PassToneMapping.x == VerticalPass)
     {
-        vec2 stepUV = PassToneMapping.x == HorizontalPass ?
-            vec2(InverseSourceExtentBloom.x, 0.0) : vec2(0.0, InverseSourceExtentBloom.y);
+        vec2 stepUV = PassToneMapping.x == HorizontalPass ? vec2(InverseSourceExtentBloom.x, 0.0)
+                                                          : vec2(0.0, InverseSourceExtentBloom.y);
         vec3 sum = center.rgb * GaussianWeights[0];
         for (int tap = 1; tap <= KernelRadius; ++tap)
-            sum += (ReadScene(ScreenUV + stepUV * float(tap)).rgb +
-                ReadScene(ScreenUV - stepUV * float(tap)).rgb) * GaussianWeights[tap];
+        {
+            sum += (ReadScene(ScreenUV + stepUV * float(tap)).rgb + ReadScene(ScreenUV - stepUV * float(tap)).rgb) *
+                   GaussianWeights[tap];
+        }
         OutColor = vec4(sum, 1.0);
     }
     else

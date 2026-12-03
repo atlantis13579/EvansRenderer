@@ -7,7 +7,11 @@ namespace Evans::Renderer
     // Host allocation and synchronization can serve both tiled pipelines. Each
     // producer instance owns one immutable choice of independently maintained
     // shader source; switching the frame pipeline never reuses another program.
-    enum class TiledLightShader { ForwardPlus, TiledDeferred };
+    enum class TiledLightShader
+    {
+        ForwardPlus,
+        TiledDeferred
+    };
     inline constexpr std::uint32_t DefaultForwardPlusTileSize = 16;
     inline constexpr std::uint32_t MaximumForwardPlusTileSize = 32;
     inline constexpr std::uint32_t MaximumForwardPlusLights = 4096;
@@ -30,8 +34,8 @@ namespace Evans::Renderer
 
     // Derive support from the SAME range used by surface and volume lighting.
     // Rectangles expand the sample radius by the emitter's half diagonal.
-    [[nodiscard]] bool BuildForwardPlusLightBounds(const SceneLight& light,
-        ForwardPlusLightBounds& result, std::string& error);
+    [[nodiscard]] bool BuildForwardPlusLightBounds(const SceneLight& light, ForwardPlusLightBounds& result,
+                                                   std::string& error);
     struct ForwardPlusGrid
     {
         std::uint32_t Width = 0, Height = 0, Samples = 0, LightCount = 0;
@@ -48,7 +52,7 @@ namespace Evans::Renderer
     // is the TOTAL accepted count; only min(count, capacity) indices are stored.
     // When count > capacity, the lighting consumer MUST evaluate all scene lights.
     // Truncating that loop silently drops light and is not a valid overflow policy.
-    [[nodiscard]] bool BuildForwardPlusGrid(std::uint32_t width, std::uint32_t height,
-        std::uint32_t samples, std::size_t lightCount, const ForwardPlusParameters& parameters,
-        ForwardPlusGrid& result, std::string& error);
-}
+    [[nodiscard]] bool BuildForwardPlusGrid(std::uint32_t width, std::uint32_t height, std::uint32_t samples,
+                                            std::size_t lightCount, const ForwardPlusParameters& parameters,
+                                            ForwardPlusGrid& result, std::string& error);
+} // namespace Evans::Renderer

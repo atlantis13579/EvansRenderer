@@ -32,8 +32,8 @@ static const int ColorNeighborhoodRadius = 1;
 
 float3 EncodeColor(float3 rgb)
 {
-    return float3((rgb.r + 2 * rgb.g + rgb.b) * QuarterWeight,
-        (rgb.r - rgb.b) * HalfWeight, (2 * rgb.g - rgb.r - rgb.b) * QuarterWeight);
+    return float3((rgb.r + 2 * rgb.g + rgb.b) * QuarterWeight, (rgb.r - rgb.b) * HalfWeight,
+                  (2 * rgb.g - rgb.r - rgb.b) * QuarterWeight);
 }
 float3 DecodeColor(float3 ycocg)
 {
@@ -44,7 +44,10 @@ float OpticalDistance(float2 rasterPosition, float depth)
 {
     float2 ndc = rasterPosition / FrameSizeFeedbackTolerance.xy * float2(2, -2) + float2(-1, 1);
     float4 homogeneousWorld = mul(PreviousClipToWorld, float4(ndc, depth, 1));
-    if (abs(homogeneousWorld.w) <= MinimumClipW) return -1;
+    if (abs(homogeneousWorld.w) <= MinimumClipW)
+    {
+        return -1;
+    }
     return dot(OpticalDistancePlane, float4(homogeneousWorld.xyz / homogeneousWorld.w, 1));
 }
 bool HasCorrespondingDepth(float2 projectedPixel, float expectedDepth, bool background)
@@ -56,22 +59,33 @@ bool HasCorrespondingDepth(float2 projectedPixel, float expectedDepth, bool back
     // Point comparisons against a 2x2 footprint do not interpolate a fictitious
     // depth between foreground and background. Any corresponding tap suffices.
     for (int tapY = 0; tapY < 2; ++tapY)
+    {
         for (int tapX = 0; tapX < 2; ++tapX)
         {
             int2 texel = footprintOrigin + int2(tapX, tapY);
-            if (any(texel < 0) || any(texel >= dimensions)) continue;
+            if (any(texel < 0) || any(texel >= dimensions))
+            {
+                continue;
+            }
             float oldDepth = CommittedDepth.Load(int3(texel, 0));
             if (background)
             {
-                if (oldDepth >= BackgroundDepth) return true;
+                if (oldDepth >= BackgroundDepth)
+                {
+                    return true;
+                }
             }
             else if (oldDepth < BackgroundDepth)
             {
                 float oldDistance = OpticalDistance(float2(texel) + HalfPixel, oldDepth);
                 if (isfinite(predictedDistance) && isfinite(oldDistance) &&
-                    abs(oldDistance - predictedDistance) <= tolerance) return true;
+                    abs(oldDistance - predictedDistance) <= tolerance)
+                {
+                    return true;
+                }
             }
         }
+    }
     return false;
 }
 float3 ClipOldRadiance(int2 centerPixel, float3 centerRadiance, float3 oldRadiance)
@@ -79,12 +93,15 @@ float3 ClipOldRadiance(int2 centerPixel, float3 centerRadiance, float3 oldRadian
     float3 low = EncodeColor(centerRadiance), high = low;
     int2 lastTexel = int2(FrameSizeFeedbackTolerance.xy) - 1;
     for (int row = -ColorNeighborhoodRadius; row <= ColorNeighborhoodRadius; ++row)
+    {
         for (int column = -ColorNeighborhoodRadius; column <= ColorNeighborhoodRadius; ++column)
         {
             int2 neighbor = clamp(centerPixel + int2(column, row), int2(0, 0), lastTexel);
             float3 radiance = EncodeColor(SceneRadiance.Load(int3(neighbor, 0)).rgb);
-            low = min(low, radiance); high = max(high, radiance);
+            low = min(low, radiance);
+            high = max(high, radiance);
         }
+    }
     float3 boxCenter = (low + high) * HalfWeight;
     float3 extent = max((high - low) * HalfWeight, MinimumBoxExtent);
     float3 offset = EncodeColor(oldRadiance) - boxCenter;
@@ -92,7 +109,10 @@ float3 ClipOldRadiance(int2 centerPixel, float3 centerRadiance, float3 oldRadian
     float scale = max(1, max(normalizedOffset.r, max(normalizedOffset.g, normalizedOffset.b)));
     return DecodeColor(boxCenter + offset / scale);
 }
-struct ScreenPoint { float4 Position : SV_POSITION; };
+struct ScreenPoint
+{
+    float4 Position : SV_POSITION;
+};
 ScreenPoint VSMain(uint vertexIndex : SV_VertexID)
 {
     float2 triangleCorner = float2((vertexIndex << 1) & 2, vertexIndex & 2);
@@ -111,19 +131,32 @@ HistoryOutput PSMain(ScreenPoint input)
     HistoryOutput result;
     result.Radiance = SceneRadiance.Load(int3(texel, 0));
     result.HardwareDepth = SceneDepth.Load(int3(texel, 0));
-    if (HistoryState.x == 0 || FrameSizeFeedbackTolerance.z <= 0) return result;
+    if (HistoryState.x == 0 || FrameSizeFeedbackTolerance.z <= 0)
+    {
+        return result;
+    }
     bool background = result.HardwareDepth >= BackgroundDepth;
     float4 correspondence = SurfaceMotion.Load(int3(texel, 0));
-    if (!background && correspondence.w <= 0) return result;
+    if (!background && correspondence.w <= 0)
+    {
+        return result;
+    }
     float2 physicalTravel = background ? float2(0, 0) : correspondence.xy;
     float2 colorPosition = input.Position.xy - physicalTravel;
     float2 depthPosition = colorPosition - SamplingOffset.xy;
     float2 dimensions = FrameSizeFeedbackTolerance.xy;
-    if (any(colorPosition < HalfPixel) || any(colorPosition > dimensions - HalfPixel) ||
-        any(depthPosition < 0) || any(depthPosition >= dimensions)) return result;
-    if (!HasCorrespondingDepth(depthPosition, background ? BackgroundDepth : 1-correspondence.z, background)) return result;
+    if (any(colorPosition < HalfPixel) || any(colorPosition > dimensions - HalfPixel) || any(depthPosition < 0) ||
+        any(depthPosition >= dimensions))
+    {
+        return result;
+    }
+    if (!HasCorrespondingDepth(depthPosition, background ? BackgroundDepth : 1 - correspondence.z, background))
+    {
+        return result;
+    }
     float3 oldRadiance = CommittedRadiance.SampleLevel(HistoryFilter, colorPosition / dimensions, 0).rgb;
     float3 boundedHistory = ClipOldRadiance(texel, result.Radiance.rgb, oldRadiance);
-    result.Radiance.rgb = clamp(lerp(result.Radiance.rgb, boundedHistory, FrameSizeFeedbackTolerance.z), 0, HalfFloatRadianceLimit);
+    result.Radiance.rgb =
+        clamp(lerp(result.Radiance.rgb, boundedHistory, FrameSizeFeedbackTolerance.z), 0, HalfFloatRadianceLimit);
     return result; // source alpha/depth never accumulate from earlier frames
 }

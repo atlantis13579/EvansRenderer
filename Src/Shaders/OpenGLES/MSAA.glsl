@@ -26,12 +26,16 @@ uniform highp sampler2DMS EmissionSamples;
 uniform highp sampler2DMS VelocitySamples;
 uniform highp sampler2D FilteredColor;
 
+uniform highp sampler2DMS CoatSheenSamples;
+uniform highp sampler2DMS AnisotropySamples;
 #if defined(EVANS_RESOLVE_MATERIAL)
 layout(location = 0) out vec4 ResolvedDiffuse;
 layout(location = 1) out vec4 ResolvedNormal;
 layout(location = 2) out vec4 ResolvedSpecular;
 layout(location = 3) out vec4 ResolvedAmbient;
 layout(location = 4) out vec4 ResolvedEmission;
+layout(location = 5) out vec4 LobeCoatSheen;
+layout(location = 6) out vec4 LobeAnisotropy;
 #elif !defined(EVANS_RESOLVE_DEPTH)
 layout(location = 0) out vec4 ResolvedColor;
 #endif
@@ -65,6 +69,8 @@ void main()
     ResolvedSpecular = texelFetch(SpecularSamples, pixel, selected);
     ResolvedAmbient = texelFetch(AmbientSamples, pixel, selected);
     ResolvedEmission = texelFetch(EmissionSamples, pixel, selected);
+    LobeCoatSheen = texelFetch(CoatSheenSamples, pixel, selected);
+    LobeAnisotropy = texelFetch(AnisotropySamples, pixel, selected);
 #elif defined(EVANS_RESOLVE_DEPTH)
     gl_FragDepth = depth;
 #else
@@ -78,7 +84,9 @@ void main()
 #else
     vec4 radiance = vec4(0.0);
     for (int sampleIndex = 0; sampleIndex < SampleCount; ++sampleIndex)
+    {
         radiance += texelFetch(ColorSamples, pixel, sampleIndex);
+    }
     ResolvedColor = radiance / float(SampleCount);
 #endif
 }

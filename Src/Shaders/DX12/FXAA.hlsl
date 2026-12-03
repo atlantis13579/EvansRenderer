@@ -23,7 +23,11 @@ static const float TransferSlope = 12.92f;
 static const float TransferScale = 1.055f;
 static const float TransferOffset = 0.055f;
 static const float TransferExponent = 2.4f;
-struct FullscreenOutput { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct FullscreenOutput
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 FullscreenOutput VSMain(uint id : SV_VertexID)
 {
     FullscreenOutput result;
@@ -36,17 +40,20 @@ float3 ToPerceptual(float3 value)
 {
     float3 powerPart = TransferScale * pow(max(value, 0.0f), 1.0f / TransferExponent) - TransferOffset;
     return float3(value.r <= LinearBreakpoint ? value.r * TransferSlope : powerPart.r,
-        value.g <= LinearBreakpoint ? value.g * TransferSlope : powerPart.g,
-        value.b <= LinearBreakpoint ? value.b * TransferSlope : powerPart.b);
+                  value.g <= LinearBreakpoint ? value.g * TransferSlope : powerPart.g,
+                  value.b <= LinearBreakpoint ? value.b * TransferSlope : powerPart.b);
 }
 float3 ToLinear(float3 value)
 {
     float3 powerPart = pow((max(value, 0.0f) + TransferOffset) / TransferScale, TransferExponent);
     return float3(value.r <= EncodedBreakpoint ? value.r / TransferSlope : powerPart.r,
-        value.g <= EncodedBreakpoint ? value.g / TransferSlope : powerPart.g,
-        value.b <= EncodedBreakpoint ? value.b / TransferSlope : powerPart.b);
+                  value.g <= EncodedBreakpoint ? value.g / TransferSlope : powerPart.g,
+                  value.b <= EncodedBreakpoint ? value.b / TransferSlope : powerPart.b);
 }
-float3 ReadPerceptual(float2 uv) { return ToPerceptual(SceneColor.SampleLevel(LinearClamp, uv, 0).rgb); }
+float3 ReadPerceptual(float2 uv)
+{
+    return ToPerceptual(SceneColor.SampleLevel(LinearClamp, uv, 0).rgb);
+}
 float4 PSMain(FullscreenOutput fragment) : SV_TARGET
 {
     float2 pixelSize = InverseExtentStrengths.xy;
@@ -59,13 +66,18 @@ float4 PSMain(FullscreenOutput fragment) : SV_TARGET
     float lumaSE = dot(ReadPerceptual(uv + pixelSize), LumaWeights);
     float low = min(lumaCenter, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
     float high = max(lumaCenter, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
-    if (high - low < max(AbsoluteThreshold, high * RelativeThreshold)) return center;
+    if (high - low < max(AbsoluteThreshold, high * RelativeThreshold))
+    {
+        return center;
+    }
     float2 edge = float2(-(lumaNW + lumaNE - lumaSW - lumaSE), lumaNW + lumaSW - lumaNE - lumaSE);
     float reduction = max((lumaNW + lumaNE + lumaSW + lumaSE) * FourSampleWeight * ReductionScale, MinimumReduction);
     float inverseLength = rcp(min(abs(edge.x), abs(edge.y)) + reduction);
     float2 stepUV = clamp(edge * inverseLength, -EdgeSpanLimit, EdgeSpanLimit) * pixelSize;
-    float3 narrow = (ReadPerceptual(uv + stepUV * InnerSamplePosition) + ReadPerceptual(uv - stepUV * InnerSamplePosition)) * 0.5f;
-    float3 broad = narrow * 0.5f + (ReadPerceptual(uv - stepUV * 0.5f) + ReadPerceptual(uv + stepUV * 0.5f)) * FourSampleWeight;
+    float3 narrow =
+        (ReadPerceptual(uv + stepUV * InnerSamplePosition) + ReadPerceptual(uv - stepUV * InnerSamplePosition)) * 0.5f;
+    float3 broad =
+        narrow * 0.5f + (ReadPerceptual(uv - stepUV * 0.5f) + ReadPerceptual(uv + stepUV * 0.5f)) * FourSampleWeight;
     float reconstructedLuma = dot(broad, LumaWeights);
     float3 reconstructed = reconstructedLuma < low || reconstructedLuma > high ? narrow : broad;
     return float4(ToLinear(reconstructed), center.a);

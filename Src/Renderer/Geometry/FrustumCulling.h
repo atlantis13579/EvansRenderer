@@ -4,6 +4,6 @@
 
 namespace Evans::Renderer
 {
-    bool IntersectsFrustum(const Float3& minimum, const Float3& maximum,
-        const Matrix4& world, const Matrix4& viewProjection);
+    bool IntersectsFrustum(const Float3& minimum, const Float3& maximum, const Matrix4& world,
+                           const Matrix4& viewProjection);
 }

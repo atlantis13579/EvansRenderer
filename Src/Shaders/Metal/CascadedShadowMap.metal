@@ -1,6 +1,8 @@
 #include <metal_stdlib>
 using namespace metal;
 
+#include "TextureSampling.metal"
+
 // Independent Metal depth producer for stable parallel-split shadow maps.
 // The CPU supplies a snapped light projection per interval. Material coverage
 // is rasterized here; receiver shading selects and blends the resulting maps.
@@ -11,7 +13,10 @@ constant float BlendingThreshold = 0.5;
 constant float CoverageNoiseScale = 52.9829189;
 constant float2 CoverageNoiseFrequency = float2(0.06711056, 0.00583715);
 
-struct MeshVertex { float Values[12]; };
+struct MeshVertex
+{
+    float Values[12];
+};
 struct SceneLight
 {
     float4 PositionType;
@@ -38,6 +43,7 @@ struct DepthConstants
     uint4 TextureFlags;
     SceneLight Lights[MaximumLights];
     float4 ShadingParameters;
+    float4 CoatSheen, Anisotropy;
 };
 struct DepthVaryings
 {
@@ -50,10 +56,11 @@ float4 TransformDepthRows(constant float4* rows, float4 value)
     return float4(dot(rows[0], value), dot(rows[1], value), dot(rows[2], value), dot(rows[3], value));
 }
 vertex DepthVaryings CascadeDepthVertex(device const MeshVertex* vertices [[buffer(0)]],
-    constant DepthConstants& draw [[buffer(1)]], uint vertexId [[vertex_id]])
+                                        constant DepthConstants& draw [[buffer(1)]], uint vertexId [[vertex_id]])
 {
     const device MeshVertex& inputVertex = vertices[vertexId];
-    float4 world = TransformDepthRows(draw.World, float4(inputVertex.Values[0], inputVertex.Values[1], inputVertex.Values[2], 1.0));
+    float4 world = TransformDepthRows(draw.World,
+                                      float4(inputVertex.Values[0], inputVertex.Values[1], inputVertex.Values[2], 1.0));
     DepthVaryings result;
     // Metal accepts the fitted [0,1] depth directly; its viewport establishes
     // top-left pixel coordinates for both the depth image and coverage noise.
@@ -62,21 +69,28 @@ vertex DepthVaryings CascadeDepthVertex(device const MeshVertex* vertices [[buff
     result.Opacity = inputVertex.Values[9];
     return result;
 }
-fragment void CascadeDepthFragment(DepthVaryings input [[stage_in]],
-    constant DepthConstants& draw [[buffer(1)]],
-    texture2d<float> diffuseMap [[texture(1)]], texture2d<float> opacityMap [[texture(3)]],
-    sampler materialSampler [[sampler(0)]])
+fragment void CascadeDepthFragment(DepthVaryings input [[stage_in]], constant DepthConstants& draw [[buffer(1)]],
+                                   texture2d<float> diffuseMap [[texture(1)]],
+                                   texture2d<float> opacityMap [[texture(3)]], sampler materialSampler [[sampler(0)]])
 {
-    float diffuseAlpha = draw.TextureFlags.x != 0 ? diffuseMap.sample(materialSampler, input.MaterialUV).a : 1.0;
-    float textureOpacity = draw.TextureFlags.z != 0 ? opacityMap.sample(materialSampler, input.MaterialUV).r : 1.0;
+    float diffuseAlpha =
+        draw.TextureFlags.x != 0 ? EVSample(diffuseMap, materialSampler, input.MaterialUV, draw.TextureFlags.x).a : 1.0;
+    float textureOpacity =
+        draw.TextureFlags.z != 0 ? EVSample(opacityMap, materialSampler, input.MaterialUV, draw.TextureFlags.z).r : 1.0;
     float coverage = saturate(input.Opacity * draw.MaterialParameters.y * diffuseAlpha * textureOpacity);
     if (draw.MaterialParameters.z > 0.0)
     {
-        if (coverage < draw.MaterialParameters.z) discard_fragment();
+        if (coverage < draw.MaterialParameters.z)
+        {
+            discard_fragment();
+        }
     }
     else if (draw.RenderParameters.w > BlendingThreshold)
     {
         float threshold = fract(CoverageNoiseScale * fract(dot(floor(input.Position.xy), CoverageNoiseFrequency)));
-        if (coverage <= 0.0 || coverage < threshold) discard_fragment();
+        if (coverage <= 0.0 || coverage < threshold)
+        {
+            discard_fragment();
+        }
     }
 }

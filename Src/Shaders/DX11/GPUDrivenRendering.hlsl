@@ -43,25 +43,32 @@ bool VisibleBox(uint instance)
     [unroll] for (uint corner = 0; corner < BoxCornerCount; ++corner)
     {
         float4 localPosition = float4((corner & CornerX) ? BoundsMaximum.x : BoundsMinimum.x,
-            (corner & CornerY) ? BoundsMaximum.y : BoundsMinimum.y,
-            (corner & CornerZ) ? BoundsMaximum.z : BoundsMinimum.z, 1.0);
-        float4 world = float4(dot(worldRow0, localPosition), dot(worldRow1, localPosition), dot(worldRow2, localPosition), dot(worldRow3, localPosition));
-        float4 clip = float4(dot(CullRows[0], world), dot(CullRows[1], world), dot(CullRows[2], world), dot(CullRows[3], world));
+                                      (corner & CornerY) ? BoundsMaximum.y : BoundsMinimum.y,
+                                      (corner & CornerZ) ? BoundsMaximum.z : BoundsMinimum.z, 1.0);
+        float4 world = float4(dot(worldRow0, localPosition), dot(worldRow1, localPosition),
+                              dot(worldRow2, localPosition), dot(worldRow3, localPosition));
+        float4 clip =
+            float4(dot(CullRows[0], world), dot(CullRows[1], world), dot(CullRows[2], world), dot(CullRows[3], world));
         float4 side = float4(clip.w + clip.x, clip.w - clip.x, clip.w + clip.y, clip.w - clip.y);
         float2 depth = float2(clip.z, clip.w - clip.z);
         // Overflow cannot justify rejecting geometry. Keep it conservatively.
-        if (!all(isfinite(side)) || !all(isfinite(depth))) return true;
+        if (!all(isfinite(side)) || !all(isfinite(depth)))
+        {
+            return true;
+        }
         outsideXY = outsideXY && side < -ClipBoundaryTolerance;
         outsideZ = outsideZ && depth < -ClipBoundaryTolerance;
     }
     return !any(outsideXY) && !any(outsideZ);
 }
 
-[numthreads(InstanceCapacity, 1, 1)]
-void CSCull(uint lane : SV_GroupIndex)
+[numthreads(InstanceCapacity, 1, 1)] void CSCull(uint lane : SV_GroupIndex)
 {
     bool visible = false;
-    if (lane < min(Draw.w, InstanceCapacity)) visible = Control.x == 0 || VisibleBox(lane);
+    if (lane < min(Draw.w, InstanceCapacity))
+    {
+        visible = Control.x == 0 || VisibleBox(lane);
+    }
     Prefix[lane] = visible ? 1 : 0;
     GroupMemoryBarrierWithGroupSync();
     for (uint offset = 1; offset < InstanceCapacity; offset *= 2)
@@ -75,11 +82,17 @@ void CSCull(uint lane : SV_GroupIndex)
     {
         uint destination = InstanceHeaderBytes + (Prefix[lane] - 1) * InstanceBytes;
         for (uint row = 0; row < RowsPerInstance; ++row)
-            CompactedInstances.Store4(destination + row * RowBytes, Candidates.Load4(lane * InstanceBytes + row * RowBytes));
+        {
+            CompactedInstances.Store4(destination + row * RowBytes,
+                                      Candidates.Load4(lane * InstanceBytes + row * RowBytes));
+        }
     }
     if (lane == 0)
     {
-        for (uint row = 0; row < MatrixRowCount; ++row) CompactedInstances.Store4(row * RowBytes, asuint(RenderRows[row]));
+        for (uint row = 0; row < MatrixRowCount; ++row)
+        {
+            CompactedInstances.Store4(row * RowBytes, asuint(RenderRows[row]));
+        }
         CompactedInstances.Store4(MatrixRowCount * RowBytes, asuint(Material));
         IndirectArguments.Store(IndexCountOffset, Draw.x);
         IndirectArguments.Store(InstanceCountOffset, Prefix[InstanceCapacity - 1]);

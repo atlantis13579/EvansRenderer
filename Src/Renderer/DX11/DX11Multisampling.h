@@ -16,8 +16,8 @@ namespace Evans::Renderer
     // surfaces. All raster attachments use one count and quality level.
     class DX11Multisampling
     {
-    public:
-        template<class T> using ComPtr = Microsoft::WRL::ComPtr<T>;
+      public:
+        template <class T> using ComPtr = Microsoft::WRL::ComPtr<T>;
         struct Surface
         {
             ComPtr<ID3D11Texture2D> Texture;
@@ -29,15 +29,14 @@ namespace Evans::Renderer
             ID3D11Texture2D* Color = nullptr;
             ID3D11ShaderResourceView* ColorView = nullptr;
             ID3D11DepthStencilView* Depth = nullptr;
-            std::array<ID3D11RenderTargetView*, GBufferAttachmentCount> Materials {};
+            std::array<ID3D11RenderTargetView*, GBufferAttachmentCount> Materials{};
             ID3D11RenderTargetView* Velocity = nullptr;
         };
 
         static std::uint32_t SupportedCounts(ID3D11Device* device);
-        bool Prepare(ID3D11Device* device, int width, int height, UINT samples,
-            bool hdr, bool materials, bool velocity, std::string& error);
-        void Process(ID3D11DeviceContext* context, Techniques::MultisamplePassKind pass,
-            const ResolveTargets& targets);
+        bool Prepare(ID3D11Device* device, int width, int height, UINT samples, bool hdr, bool materials, bool velocity,
+                     std::string& error);
+        void Process(ID3D11DeviceContext* context, Techniques::MultisamplePassKind pass, const ResolveTargets& targets);
 
         Surface Color, Velocity;
         std::array<Surface, GBufferAttachmentCount> Materials;
@@ -46,7 +45,7 @@ namespace Evans::Renderer
         ComPtr<ID3D11ShaderResourceView> DepthView;
         UINT SampleCount = 1;
 
-    private:
+      private:
         bool CreateSurface(ID3D11Device* device, Surface& surface, DXGI_FORMAT format, std::string& error);
         bool CreatePrograms(ID3D11Device* device, std::string& error);
         int Width = 0, Height = 0;
@@ -56,5 +55,5 @@ namespace Evans::Renderer
         ComPtr<ID3D11DepthStencilState> DepthWrite, DepthDisabled;
         ComPtr<ID3D11RasterizerState> Rasterizer;
     };
-}
+} // namespace Evans::Renderer
 #endif

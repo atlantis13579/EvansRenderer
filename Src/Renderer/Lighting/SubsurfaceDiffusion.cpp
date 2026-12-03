@@ -19,9 +19,12 @@ namespace Evans::Renderer
         constexpr std::size_t AngularSamples = 64;
         double RadialCdf(double radius, double distance)
         {
-            if (radius <= 0) return 0;
+            if (radius <= 0)
+            {
+                return 0;
+            }
             return -ShortLobeWeight * std::expm1(-radius / distance) -
-                LongLobeWeight * std::expm1(-radius / (LongLobeScale * distance));
+                   LongLobeWeight * std::expm1(-radius / (LongLobeScale * distance));
         }
         double BinMass(double left, double right, double distance)
         {
@@ -32,22 +35,31 @@ namespace Evans::Renderer
                 double nearRadius, farRadius;
                 if (cosine > 0)
                 {
-                    if (right <= 0) continue;
-                    nearRadius = std::max(left, 0.0) / cosine; farRadius = right / cosine;
+                    if (right <= 0)
+                    {
+                        continue;
+                    }
+                    nearRadius = std::max(left, 0.0) / cosine;
+                    farRadius = right / cosine;
                 }
                 else
                 {
-                    if (left >= 0) continue;
-                    nearRadius = std::min(right, 0.0) / cosine; farRadius = left / cosine;
+                    if (left >= 0)
+                    {
+                        continue;
+                    }
+                    nearRadius = std::min(right, 0.0) / cosine;
+                    farRadius = left / cosine;
                 }
                 mass += std::max(RadialCdf(farRadius, distance) - RadialCdf(nearRadius, distance), 0.0);
             }
             return mass / AngularSamples;
         }
-    }
+    } // namespace
     SubsurfaceKernel BuildSubsurfaceKernel(const Techniques::SubsurfaceScatteringSettings& requested)
     {
-        const auto settings = Techniques::SanitizeSubsurfaceScatteringSettings(requested);
+        const Evans::Techniques::SubsurfaceScatteringSettings settings =
+            Techniques::SanitizeSubsurfaceScatteringSettings(requested);
         SubsurfaceKernel result;
         const double maximumRadius = *std::max_element(settings.ChannelRadius.begin(), settings.ChannelRadius.end());
         const double support = -LongLobeScale * maximumRadius * std::log(SupportTailProbability);
@@ -68,22 +80,44 @@ namespace Evans::Renderer
             {
                 const double left = tap ? (positions[tap - 1] + positions[tap]) / 2 : -infinity;
                 const double right = tap + 1 < positions.size() ? (positions[tap] + positions[tap + 1]) / 2 : infinity;
-                weights[tap] = BinMass(left, right, settings.ChannelRadius[channel]); total += weights[tap];
+                weights[tap] = BinMass(left, right, settings.ChannelRadius[channel]);
+                total += weights[tap];
             }
             float roundedTotal = 0;
             for (std::size_t tap = 0; tap < positions.size(); ++tap)
             {
                 const float weight = static_cast<float>(weights[tap] / total);
-                auto& value = result.Taps[tap];
-                if (channel == 0) value.X = weight; else if (channel == 1) value.Y = weight; else value.Z = weight;
+                Evans::Renderer::Float4& value = result.Taps[tap];
+                if (channel == 0)
+                {
+                    value.X = weight;
+                }
+                else if (channel == 1)
+                {
+                    value.Y = weight;
+                }
+                else
+                {
+                    value.Z = weight;
+                }
                 roundedTotal += weight;
             }
             // Correct only float conversion roundoff; the integrated profile's
             // energy is one in every color channel, including its finite tails.
-            auto& center = result.Taps[SubsurfaceKernelSize / 2];
-            if (channel == 0) center.X += 1 - roundedTotal;
-            else if (channel == 1) center.Y += 1 - roundedTotal; else center.Z += 1 - roundedTotal;
+            Evans::Renderer::Float4& center = result.Taps[SubsurfaceKernelSize / 2];
+            if (channel == 0)
+            {
+                center.X += 1 - roundedTotal;
+            }
+            else if (channel == 1)
+            {
+                center.Y += 1 - roundedTotal;
+            }
+            else
+            {
+                center.Z += 1 - roundedTotal;
+            }
         }
         return result;
     }
-}
+} // namespace Evans::Renderer

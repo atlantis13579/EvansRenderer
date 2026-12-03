@@ -25,20 +25,20 @@
 
 enum imguiMouseButton
 {
-	IMGUI_MBUT_LEFT = 0x01,
-	IMGUI_MBUT_RIGHT = 0x02,
+    IMGUI_MBUT_LEFT = 0x01,
+    IMGUI_MBUT_RIGHT = 0x02,
 };
 
 enum imguiTextAlign
 {
-	IMGUI_ALIGN_LEFT,
-	IMGUI_ALIGN_CENTER,
-	IMGUI_ALIGN_RIGHT,
+    IMGUI_ALIGN_LEFT,
+    IMGUI_ALIGN_CENTER,
+    IMGUI_ALIGN_RIGHT,
 };
 
-inline unsigned int imguiRGBA(unsigned char r, unsigned char g, unsigned char b, unsigned char a=255)
+inline unsigned int imguiRGBA(unsigned char r, unsigned char g, unsigned char b, unsigned char a = 255)
 {
-	return (r) | (g << 8) | (b << 16) | (a << 24);
+    return (r) | (g << 8) | (b << 16) | (a << 24);
 }
 
 IMGUI_API void imguiBeginFrame(int mx, int my, unsigned char mbut, int scroll);
@@ -58,7 +58,7 @@ IMGUI_API void imguiPushVisibility(bool visible);
 IMGUI_API void imguiPopVisibility();
 IMGUI_API bool imguiSetHideDisabled(bool hide);
 
-IMGUI_API void imguiPushEnabled(bool enabled,const char* reason = nullptr);
+IMGUI_API void imguiPushEnabled(bool enabled, const char* reason = nullptr);
 IMGUI_API void imguiPopEnabled();
 IMGUI_API bool imguiIsEnabled();
 IMGUI_API void imguiTooltip(const char* reason);
@@ -68,7 +68,13 @@ IMGUI_API bool imguiButton(const char* text, bool enabled = true);
 IMGUI_API bool imguiItem(const char* text, bool enabled = true);
 IMGUI_API bool imguiCheck(const char* text, bool checked, bool enabled = true);
 IMGUI_API bool imguiCollapse(const char* text, const char* subtext, bool checked, bool enabled = true);
-IMGUI_API bool imguiCombo(const char* text, int* selected, const char** items, int itemCount, bool enabled = true, const char* const* reasons = nullptr, bool leftAligned = false);
+IMGUI_API bool imguiCombo(const char* text, int* selected, const char** items, int itemCount, bool enabled = true,
+                          const char* const* reasons = nullptr, bool leftAligned = false,
+                          const char* const* groups = nullptr);
+// A grouped combo owns keyboard input while its search field is open.
+IMGUI_API bool imguiWantsTextInput();
+IMGUI_API void imguiInputCharacter(unsigned character);
+IMGUI_API void imguiCancelTextInput();
 IMGUI_API void imguiLabel(const char* text);
 IMGUI_API void imguiValue(const char* text);
 IMGUI_API bool imguiSlider(const char* text, float* val, float vmin, float vmax, float vinc, bool enabled = true);
@@ -81,45 +87,44 @@ IMGUI_API void imguiDrawRect(float x, float y, float w, float h, unsigned int co
 // Pull render interface.
 enum imguiGfxCmdType
 {
-	IMGUI_GFXCMD_RECT,
-	IMGUI_GFXCMD_TRIANGLE,
-	IMGUI_GFXCMD_LINE,
-	IMGUI_GFXCMD_TEXT,
-	IMGUI_GFXCMD_SCISSOR,
+    IMGUI_GFXCMD_RECT,
+    IMGUI_GFXCMD_TRIANGLE,
+    IMGUI_GFXCMD_LINE,
+    IMGUI_GFXCMD_TEXT,
+    IMGUI_GFXCMD_SCISSOR,
 };
 
 struct imguiGfxRect
 {
-	short x,y,w,h,r;
+    short x, y, w, h, r;
 };
 
 struct imguiGfxText
 {
-	short x,y,align;
-	const char* text;
+    short x, y, align;
+    const char* text;
 };
 
 struct imguiGfxLine
 {
-	short x0,y0,x1,y1,r;
+    short x0, y0, x1, y1, r;
 };
 
 struct imguiGfxCmd
 {
-	char type;
-	char flags;
-	char pad[2];
-	unsigned int col;
-	union
-	{
-		imguiGfxLine line;
-		imguiGfxRect rect;
-		imguiGfxText text;
-	};
+    char type;
+    char flags;
+    char pad[2];
+    unsigned int col;
+    union
+    {
+        imguiGfxLine line;
+        imguiGfxRect rect;
+        imguiGfxText text;
+    };
 };
 
 IMGUI_API const imguiGfxCmd* imguiGetRenderQueue();
 IMGUI_API int imguiGetRenderQueueSize();
-
 
 #endif // IMGUI_H

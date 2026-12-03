@@ -10,62 +10,56 @@
 
 namespace Evans
 {
-namespace RayTracing
-{
-namespace Detail
-{
-    using CancellationProbe = std::function<bool()>;
-
-    struct alignas(16) PackedRayTextureDescriptor
+    namespace RayTracing
     {
-        uint32_t OffsetTexels = 0;
-        uint32_t Width = 0;
-        uint32_t Height = 0;
-        uint32_t Padding = 0;
-    };
+        namespace Detail
+        {
+            using CancellationProbe = std::function<bool()>;
 
-    struct PackedRayTextureAtlas
-    {
-        std::vector<PackedRayTextureDescriptor> Descriptors;
-        // Each uint stores RGBA8 with red in the least-significant byte.
-        std::vector<uint32_t> Texels;
-    };
+            struct alignas(16) PackedRayTextureDescriptor
+            {
+                uint32_t OffsetTexels = 0;
+                uint32_t Width = 0;
+                uint32_t Height = 0;
+                uint32_t Padding = 0;
+            };
 
-    static_assert(
-        sizeof(PackedRayTextureDescriptor) == 16 &&
-            alignof(PackedRayTextureDescriptor) == 16,
-        "Ray texture descriptor ABI mismatch.");
+            struct PackedRayTextureAtlas
+            {
+                std::vector<PackedRayTextureDescriptor> Descriptors;
+                // Each uint stores RGBA8 with red in the least-significant byte.
+                std::vector<uint32_t> Texels;
+            };
 
-    [[nodiscard]] bool BuildRayTextureAtlas(
-        const Scene& scene,
-        PackedRayTextureAtlas& atlas,
-        std::string& error);
+            static_assert(sizeof(PackedRayTextureDescriptor) == 16 && alignof(PackedRayTextureDescriptor) == 16,
+                          "Ray texture descriptor ABI mismatch.");
 
-    RenderResult MakeFailedResult(std::string error);
-    RenderResult MakeCancelledResult();
-    uint32_t GetBoundedWorkerCount(uint32_t maximum);
-    CancellationProbe CombineCancellation(
-        const CancellationToken& queued,
-        const CancellationToken& external);
+            [[nodiscard]] bool BuildRayTextureAtlas(const Scene& scene, PackedRayTextureAtlas& atlas,
+                                                    std::string& error);
 
-    class PersistentRenderQueue
-    {
-    public:
-        using Task = std::function<RenderResult(const CancellationToken&)>;
+            RenderResult MakeFailedResult(std::string error);
+            RenderResult MakeCancelledResult();
+            uint32_t GetBoundedWorkerCount(uint32_t maximum);
+            CancellationProbe CombineCancellation(const CancellationToken& queued, const CancellationToken& external);
 
-        PersistentRenderQueue();
-        ~PersistentRenderQueue();
+            class PersistentRenderQueue
+            {
+              public:
+                using Task = std::function<RenderResult(const CancellationToken&)>;
 
-        PersistentRenderQueue(const PersistentRenderQueue&) = delete;
-        PersistentRenderQueue& operator=(const PersistentRenderQueue&) = delete;
+                PersistentRenderQueue();
+                ~PersistentRenderQueue();
 
-        RenderJob Submit(Task task) const;
-        void WaitIdle() const;
+                PersistentRenderQueue(const PersistentRenderQueue&) = delete;
+                PersistentRenderQueue& operator=(const PersistentRenderQueue&) = delete;
 
-    private:
-        struct Impl;
-        std::unique_ptr<Impl> m_Impl;
-    };
-}
-}
-}
+                RenderJob Submit(Task task) const;
+                void WaitIdle() const;
+
+              private:
+                struct Impl;
+                std::unique_ptr<Impl> m_Impl;
+            };
+        } // namespace Detail
+    } // namespace RayTracing
+} // namespace Evans

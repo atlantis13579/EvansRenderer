@@ -17,11 +17,14 @@ namespace Evans::Renderer
     inline constexpr std::size_t VisibilityTriangleCorners = 3;
 
     [[nodiscard]] inline std::uint32_t EncodeVisibility(std::uint32_t triangle, bool backFace)
-    { return triangle < VisibilityTriangleCapacity ? (triangle + 1) | (backFace ? VisibilityBackFace : 0u) : 0u; }
+    {
+        return triangle < VisibilityTriangleCapacity ? (triangle + 1) | (backFace ? VisibilityBackFace : 0u) : 0u;
+    }
     [[nodiscard]] inline bool DecodeVisibility(std::uint32_t value, std::uint32_t& triangle, bool& backFace)
     {
-        const auto reference = value & VisibilityTriangleMask;
-        triangle = reference ? reference - 1 : 0; backFace = reference && (value & VisibilityBackFace);
+        const unsigned int reference = value & VisibilityTriangleMask;
+        triangle = reference ? reference - 1 : 0;
+        backFace = reference && (value & VisibilityBackFace);
         return reference != 0;
     }
 
@@ -36,7 +39,8 @@ namespace Evans::Renderer
         ShaderUInt4 Source; // Material/mesh index, source triangle, reserved, reserved.
     };
     static_assert(sizeof(VisibilityTriangle) == 192 && offsetof(VisibilityTriangle, UVAB) == 144 &&
-        offsetof(VisibilityTriangle, Source) == 176, "Visibility triangle storage ABI changed");
+                      offsetof(VisibilityTriangle, Source) == 176,
+                  "Visibility triangle storage ABI changed");
     // DX12 byte-address loads use 32-bit byte offsets. Native resource limits
     // can be smaller; reject the common addressing overflow before allocation.
     inline constexpr std::size_t VisibilityStorageCapacity = UINT32_MAX / sizeof(VisibilityTriangle);
@@ -49,7 +53,9 @@ namespace Evans::Renderer
         bool Visible = true;
         VisibilityMeshView() = default;
         explicit VisibilityMeshView(const MeshData& mesh)
-            : Vertices(&mesh.Vertices), Indices(&mesh.Indices), World(mesh.WorldTransform), Visible(mesh.Visible) {}
+            : Vertices(&mesh.Vertices), Indices(&mesh.Indices), World(mesh.WorldTransform), Visible(mesh.Visible)
+        {
+        }
     };
     struct VisibilityDrawRange
     {
@@ -62,19 +68,26 @@ namespace Evans::Renderer
     // only indexed ranges and affine instance transforms, never vertex mirrors.
     struct VisibilityNativeMeshView
     {
-        BufferHandle VertexBuffer,IndexBuffer;
-        unsigned FirstIndex=0,IndexCount=0;
+        BufferHandle VertexBuffer, IndexBuffer;
+        unsigned FirstIndex = 0, IndexCount = 0;
         Matrix4 World;
-        bool Visible=true;
+        bool Visible = true;
+        Float4 Wind{0, 0, 0, 0}, Gust{0, 0, 0, 0}; // Direction/time/amplitude and gust parameters/vegetation kind.
     };
     struct VisibilityScene
     {
         std::vector<VisibilityTriangle> Triangles;
         std::vector<VisibilityDrawRange> Draws;
         std::vector<VisibilityNativeMeshView> NativeMeshes;
-        unsigned NativeTriangleCount=0;
-        [[nodiscard]] bool HasNativeGeometry() const { return !NativeMeshes.empty(); }
-        [[nodiscard]] std::size_t TriangleCount() const { return HasNativeGeometry()?NativeTriangleCount:Triangles.size(); }
+        unsigned NativeTriangleCount = 0;
+        [[nodiscard]] bool HasNativeGeometry() const
+        {
+            return !NativeMeshes.empty();
+        }
+        [[nodiscard]] std::size_t TriangleCount() const
+        {
+            return HasNativeGeometry() ? NativeTriangleCount : Triangles.size();
+        }
     };
     struct VisibilityMaterialDraw
     {
@@ -84,12 +97,14 @@ namespace Evans::Renderer
         // stages pull the immutable world-space table instead of these buffers.
         BufferHandle VertexBuffer, IndexBuffer;
         Matrix4 World;
-        std::uint32_t FirstIndex=0;
+        std::uint32_t FirstIndex = 0;
     };
     // Ordered, complete partitions of the submitted material ranges. Entry i
     // consumes GPU culling decision i; triangle references remain stable in both phases.
     struct NaniteRasterClusterRange
-    { unsigned Range=0,FirstTriangle=0,TriangleCount=0; };
+    {
+        unsigned Range = 0, FirstTriangle = 0, TriangleCount = 0;
+    };
     struct VisibilityBufferDesc
     {
         std::shared_ptr<const VisibilityScene> Scene;
@@ -97,23 +112,24 @@ namespace Evans::Renderer
         Matrix4 ViewProjection;
         Float4 Background = {0.02f, 0.02f, 0.025f, 1};
         // GPU projection, hybrid coverage and depth/visibility export precede material resolve.
-        bool NaniteRaster=false;
-        bool MeshShaders=false; // Native mesh stage; Nanite requires GPU hardware bins.
-        Techniques::MeshShaderDispatchMode MeshDispatch=Techniques::MeshShaderDispatchMode::Automatic;
-        bool GpuHardware=false; // GPU raster bins and order-independent hardware ownership.
-        bool GpuInstances=false; // GPU count/scan and indirect assembly of shared decoded streams.
-        bool MaterialTiles=false; // GPU tile classification and indirect material resolve.
+        bool NaniteRaster = false;
+        bool MeshShaders = false; // Native mesh stage; Nanite requires GPU hardware bins.
+        Techniques::MeshShaderDispatchMode MeshDispatch = Techniques::MeshShaderDispatchMode::Automatic;
+        bool GpuHardware = false;   // GPU raster bins and order-independent hardware ownership.
+        bool GpuInstances = false;  // GPU count/scan and indirect assembly of shared decoded streams.
+        bool MaterialTiles = false; // GPU tile classification and indirect material resolve.
         NaniteVisibilityHandle NaniteVisibility;
         std::vector<NaniteRasterClusterRange> NaniteClusters;
-        unsigned MaximumSoftwareExtent=8,SubpixelBits=8;
+        unsigned MaximumSoftwareExtent = 8, SubpixelBits = 8;
     };
     [[nodiscard]] bool ValidateVisibilityScene(const VisibilityScene& scene, std::string& error);
-    [[nodiscard]] bool ValidateVisibilityFrame(const VisibilityBufferDesc& frame, int width, int height, std::string& error);
+    [[nodiscard]] bool ValidateVisibilityFrame(const VisibilityBufferDesc& frame, int width, int height,
+                                               std::string& error);
     void RecordVisibilityDraws(FrameCapture& capture, const VisibilityBufferDesc& frame);
     // Borrow inputs only during construction. No culling, sorting, BVH reorder,
     // texture generation or geometry welding occurs here. Failure preserves output.
-    [[nodiscard]] bool BuildVisibilityScene(const std::vector<VisibilityMeshView>& meshes,
-        VisibilityScene& output, std::string& error);
+    [[nodiscard]] bool BuildVisibilityScene(const std::vector<VisibilityMeshView>& meshes, VisibilityScene& output,
+                                            std::string& error);
 
     struct VisibilityConstants
     {
@@ -122,16 +138,19 @@ namespace Evans::Renderer
         Float4 PipelineColor, Diffuse, Ambient, Specular, Emission;
         Float4 Material; // Shininess, opacity, alpha cutoff, unlit wire style.
         Float4 AmbientLighting, Shading;
-        ShaderUInt4 Options; // Diffuse, normal, opacity image presence; shading model.
-        ShaderUInt4 Draw; // Total triangles, first triangle, draw count, material/mesh index.
+        ShaderUInt4 Options;       // Diffuse, normal, opacity image presence; shading model.
+        ShaderUInt4 Draw;          // Total triangles, first triangle, draw count, material/mesh index.
         ShaderUInt4 MaterialTiles; // Bin, tile columns, tile width, enabled.
+        Float4 CoatSheen, Anisotropy;
     };
-    static_assert(sizeof(VisibilityConstants) == 256 && offsetof(VisibilityConstants, Options) == 208 &&
-        offsetof(VisibilityConstants, Draw) == 224, "Visibility uniform ABI changed");
+    static_assert(sizeof(VisibilityConstants) == 288 && offsetof(VisibilityConstants, Options) == 208 &&
+                      offsetof(VisibilityConstants, Draw) == 224,
+                  "Visibility uniform ABI changed");
     // Per-pixel opaque/cutout materials and unlit wire overlays. Gouraud, ordered
     // blending and selection outlines require their separate submission paths.
-    [[nodiscard]] bool BuildVisibilityConstants(const Matrix4& camera, const PipelineState& pipeline,
-        int width, int height, std::size_t triangleCount, const VisibilityDrawRange& range,
-        bool diffuseImage, bool normalImage, bool opacityImage, VisibilityConstants& output);
+    [[nodiscard]] bool BuildVisibilityConstants(const Matrix4& camera, const PipelineState& pipeline, int width,
+                                                int height, std::size_t triangleCount, const VisibilityDrawRange& range,
+                                                bool diffuseImage, bool normalImage, bool opacityImage,
+                                                VisibilityConstants& output);
 
-}
+} // namespace Evans::Renderer

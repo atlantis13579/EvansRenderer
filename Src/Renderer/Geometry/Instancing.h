@@ -10,18 +10,26 @@ namespace Evans::Renderer
     // its interpolated clip W is zero and the velocity pixel stage rejects it.
     // SV_InstanceID/gl_InstanceID/instance_id select a record without duplicating vertices.
     inline constexpr std::size_t MaximumDrawInstances = 64;
-    enum class InstanceVertexProgram : std::size_t { Forward, Gouraud, Deferred, Shadow, Velocity, Count };
-    inline constexpr auto InstanceVertexProgramCount = static_cast<std::size_t>(InstanceVertexProgram::Count);
+    enum class InstanceVertexProgram : std::size_t
+    {
+        Forward,
+        Gouraud,
+        Deferred,
+        Shadow,
+        Velocity,
+        Count
+    };
+    inline constexpr const unsigned long long InstanceVertexProgramCount =
+        static_cast<std::size_t>(InstanceVertexProgram::Count);
     struct InstanceConstants
     {
         Matrix4 World;
         Matrix4 NormalWorld;
         Matrix4 PreviousWorldViewProjection;
-        Float4 Wind{0,0,0,0}, Gust{0,0,0,0}, VegetationHistory{0,0,0,0};
+        Float4 Wind{0, 0, 0, 0}, Gust{0, 0, 0, 0}, VegetationHistory{0, 0, 0, 0};
     };
-    static_assert(sizeof(InstanceConstants) == 240 &&
-        offsetof(InstanceConstants, PreviousWorldViewProjection) == 128,
-        "Native instance uniform packing changed");
+    static_assert(sizeof(InstanceConstants) == 240 && offsetof(InstanceConstants, PreviousWorldViewProjection) == 128,
+                  "Native instance uniform packing changed");
     struct InstanceConstantBlock
     {
         Matrix4 ViewProjection;
@@ -32,6 +40,6 @@ namespace Evans::Renderer
     static_assert(sizeof(InstanceConstantBlock) <= 16 * 1024, "Instance block exceeds portable uniform capacity");
 
     [[nodiscard]] bool BuildInstanceConstants(const std::vector<DrawInstance>& instances,
-        const Matrix4& representativeWorld, InstanceConstantBlock& output);
+                                              const Matrix4& representativeWorld, InstanceConstantBlock& output);
     [[nodiscard]] bool SameInstancedPipeline(const PipelineState& left, const PipelineState& right);
-}
+} // namespace Evans::Renderer

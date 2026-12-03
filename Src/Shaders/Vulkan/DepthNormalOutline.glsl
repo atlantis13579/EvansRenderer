@@ -3,8 +3,7 @@
 #ifdef EVANS_VERTEX_STAGE
 void main()
 {
-    vec2 corner = gl_VertexIndex == 0 ? vec2(-1.0, -1.0) :
-        gl_VertexIndex == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0);
+    vec2 corner = gl_VertexIndex == 0 ? vec2(-1.0, -1.0) : gl_VertexIndex == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0);
     gl_Position = vec4(corner, 0.0, 1.0);
 }
 #else
@@ -20,7 +19,8 @@ layout(set = 0, binding = 0, std140) uniform PostConstants
     vec4 DynamicWarp;
     vec4 Painterly;
     vec4 DepthNormalEdge;
-} Post;
+}
+Post;
 layout(set = 0, binding = 1) uniform texture2D SceneDepth;
 layout(set = 0, binding = 2) uniform texture2D SceneColor;
 layout(set = 0, binding = 3) uniform texture2D SceneNormal;
@@ -43,10 +43,12 @@ void main()
         depthEdge = max(depthEdge, abs(nextDepth - depth) / max(1.0 - max(nextDepth, depth), 0.001));
         vec3 nextNormal = normalize(texelFetch(sampler2D(SceneNormal, ColorSampler), neighbor, 0).xyz + vec3(1.0e-6));
         if (depth < 0.999999 && nextDepth < 0.999999)
+        {
             normalEdge = max(normalEdge, 1.0 - dot(normal, nextNormal));
+        }
     }
     float edge = max(smoothstep(Post.DepthNormalEdge.x, Post.DepthNormalEdge.x * 2.0, depthEdge),
-        smoothstep(Post.DepthNormalEdge.y, Post.DepthNormalEdge.y + 0.1, normalEdge));
+                     smoothstep(Post.DepthNormalEdge.y, Post.DepthNormalEdge.y + 0.1, normalEdge));
     OutputColor = vec4(color.rgb * (1.0 - edge * Post.DepthNormalEdge.z), color.a);
 }
 #endif

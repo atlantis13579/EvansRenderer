@@ -1,3 +1,5 @@
+Texture2DMS<float4> CoatSheenSamples : register(t8);
+Texture2DMS<float4> AnisotropySamples : register(t9);
 // DirectX 12 MSAA resolve stages. Raster attachments retain separate coverage
 // and depth per sample; hardware ResolveSubresource averages linear radiance.
 // Screen effects need one surface, selected by the closest stored depth. Fetch
@@ -54,6 +56,8 @@ struct ResolvedMaterial
     float4 SpecularShininess : SV_TARGET2;
     float4 AmbientMetallic : SV_TARGET3;
     float4 Emission : SV_TARGET4;
+    float4 LobeCoatSheen : SV_TARGET5;
+    float4 LobeAnisotropy : SV_TARGET6;
     float Depth : SV_Depth;
 };
 ResolvedMaterial PSMaterial(float4 fragment : SV_POSITION)
@@ -67,6 +71,8 @@ ResolvedMaterial PSMaterial(float4 fragment : SV_POSITION)
     material.SpecularShininess = SpecularSamples.Load(location, surface.Sample);
     material.AmbientMetallic = AmbientSamples.Load(location, surface.Sample);
     material.Emission = EmissionSamples.Load(location, surface.Sample);
+    material.LobeCoatSheen = CoatSheenSamples.Load(location, surface.Sample);
+    material.LobeAnisotropy = AnisotropySamples.Load(location, surface.Sample);
     return material;
 }
 

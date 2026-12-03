@@ -8,8 +8,8 @@ namespace Evans::Renderer
     {
         std::string Key;
         VirtualShadowCaster Draw;
-        Float3 BoundsMinimum,BoundsMaximum; // Local bounds of the selected geometry.
-        std::uint64_t GeometryRevision=0,PreparationRevision=0;
+        Float3 BoundsMinimum, BoundsMaximum; // Local bounds of the selected geometry.
+        std::uint64_t GeometryRevision = 0, PreparationRevision = 0;
     };
     struct VirtualShadowSceneState
     {
@@ -25,6 +25,7 @@ namespace Evans::Renderer
     // commits this state together with its native atlas only after Present.
     // Geometry, coverage and transforms invalidate both old and new footprints;
     // camera-only changes request pages without discarding cached caster depth.
-    bool BuildVirtualShadowSceneUpdate(const Matrix4& light,std::vector<VirtualShadowSceneCaster> casters,
-        const VirtualShadowSceneState* presented,VirtualShadowSceneUpdate& output,std::string& error);
-}
+    bool BuildVirtualShadowSceneUpdate(const Matrix4& light, std::vector<VirtualShadowSceneCaster> casters,
+                                       const VirtualShadowSceneState* presented, VirtualShadowSceneUpdate& output,
+                                       std::string& error);
+} // namespace Evans::Renderer

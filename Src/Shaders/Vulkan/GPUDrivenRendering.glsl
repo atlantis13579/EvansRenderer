@@ -29,18 +29,25 @@ layout(set = 0, binding = 0, std140) uniform VisibilityParameters
     vec4 BoundsMinimum, BoundsMaximum, Material;
     uvec4 Draw;
     uvec4 Control;
-} Parameters;
-layout(set = 0, binding = 1, std430) readonly buffer CandidateBuffer { InstanceRecord Records[]; } Candidates;
+}
+Parameters;
+layout(set = 0, binding = 1, std430) readonly buffer CandidateBuffer
+{
+    InstanceRecord Records[];
+}
+Candidates;
 layout(set = 0, binding = 2, std430) writeonly buffer CompactedBuffer
 {
     vec4 Camera[MatrixRows];
     vec4 Material;
     InstanceRecord Records[];
-} Compacted;
+}
+Compacted;
 layout(set = 0, binding = 3, std430) writeonly buffer IndexedIndirectBuffer
 {
     uint IndexCount, InstanceCount, FirstIndex, BaseVertexBits, FirstInstance;
-} Arguments;
+}
+Arguments;
 shared uint Prefix[InstanceCapacity];
 
 bool BoxIntersectsFrustum(uint objectIndex)
@@ -49,16 +56,21 @@ bool BoxIntersectsFrustum(uint objectIndex)
     for (uint corner = 0u; corner < CornerCount; ++corner)
     {
         vec4 local = vec4((corner & CornerX) != 0u ? Parameters.BoundsMaximum.x : Parameters.BoundsMinimum.x,
-            (corner & CornerY) != 0u ? Parameters.BoundsMaximum.y : Parameters.BoundsMinimum.y,
-            (corner & CornerZ) != 0u ? Parameters.BoundsMaximum.z : Parameters.BoundsMinimum.z, 1.0);
-        vec4 world = vec4(dot(Candidates.Records[objectIndex].World[0], local), dot(Candidates.Records[objectIndex].World[1], local),
+                          (corner & CornerY) != 0u ? Parameters.BoundsMaximum.y : Parameters.BoundsMinimum.y,
+                          (corner & CornerZ) != 0u ? Parameters.BoundsMaximum.z : Parameters.BoundsMinimum.z, 1.0);
+        vec4 world = vec4(
+            dot(Candidates.Records[objectIndex].World[0], local), dot(Candidates.Records[objectIndex].World[1], local),
             dot(Candidates.Records[objectIndex].World[2], local), dot(Candidates.Records[objectIndex].World[3], local));
         vec4 clip = vec4(dot(Parameters.CullingCamera[0], world), dot(Parameters.CullingCamera[1], world),
-            dot(Parameters.CullingCamera[2], world), dot(Parameters.CullingCamera[3], world));
+                         dot(Parameters.CullingCamera[2], world), dot(Parameters.CullingCamera[3], world));
         vec4 sides = vec4(clip.w + clip.x, clip.w - clip.x, clip.w + clip.y, clip.w - clip.y);
         vec2 depth = vec2(clip.z, clip.w - clip.z);
-        if (any(isnan(sides)) || any(isinf(sides)) || any(isnan(depth)) || any(isinf(depth))) return true;
-        uint cornerOutside = (sides.x < -ClipTolerance ? LeftPlane : 0u) | (sides.y < -ClipTolerance ? RightPlane : 0u) |
+        if (any(isnan(sides)) || any(isinf(sides)) || any(isnan(depth)) || any(isinf(depth)))
+        {
+            return true;
+        }
+        uint cornerOutside =
+            (sides.x < -ClipTolerance ? LeftPlane : 0u) | (sides.y < -ClipTolerance ? RightPlane : 0u) |
             (sides.z < -ClipTolerance ? BottomPlane : 0u) | (sides.w < -ClipTolerance ? TopPlane : 0u) |
             (depth.x < -ClipTolerance ? NearPlane : 0u) | (depth.y < -ClipTolerance ? FarPlane : 0u);
         outside &= cornerOutside;
@@ -70,7 +82,10 @@ void main()
 {
     uint lane = gl_LocalInvocationIndex;
     bool visible = false;
-    if (lane < min(Parameters.Draw.w, InstanceCapacity)) visible = Parameters.Control.x == 0u || BoxIntersectsFrustum(lane);
+    if (lane < min(Parameters.Draw.w, InstanceCapacity))
+    {
+        visible = Parameters.Control.x == 0u || BoxIntersectsFrustum(lane);
+    }
     Prefix[lane] = visible ? 1u : 0u;
     barrier();
     for (uint offset = 1u; offset < InstanceCapacity; offset *= 2u)
@@ -80,10 +95,16 @@ void main()
         Prefix[lane] += preceding;
         barrier();
     }
-    if (visible) Compacted.Records[Prefix[lane] - 1u] = Candidates.Records[lane];
+    if (visible)
+    {
+        Compacted.Records[Prefix[lane] - 1u] = Candidates.Records[lane];
+    }
     if (lane == 0u)
     {
-        for (uint row = 0u; row < MatrixRows; ++row) Compacted.Camera[row] = Parameters.DrawingCamera[row];
+        for (uint row = 0u; row < MatrixRows; ++row)
+        {
+            Compacted.Camera[row] = Parameters.DrawingCamera[row];
+        }
         Compacted.Material = Parameters.Material;
         Arguments.IndexCount = Parameters.Draw.x;
         Arguments.InstanceCount = Prefix[InstanceCapacity - 1u];

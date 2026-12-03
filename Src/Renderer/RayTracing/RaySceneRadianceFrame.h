@@ -15,10 +15,11 @@ namespace Evans::Renderer
         std::shared_ptr<const SceneLightCollection> Lights;
         LightingState Lighting;
     };
-    inline constexpr std::size_t RayRadianceBufferCount=RaySceneShadingBufferCount+1;
-    inline std::array<RaySceneBufferData,RayRadianceBufferCount> GetRayRadianceBufferData(const RayRadianceFrame& frame)
+    inline constexpr std::size_t RayRadianceBufferCount = RaySceneShadingBufferCount + 1;
+    inline std::array<RaySceneBufferData, RayRadianceBufferCount> GetRayRadianceBufferData(
+        const RayRadianceFrame& frame)
     {
-        const auto shading=GetRaySceneShadingBufferData(*frame.Shading);
-        return {shading[0],shading[1],shading[2],RaySceneData(frame.Lights->GetShaderLights())};
+        const std::array<Evans::Renderer::RaySceneBufferData, 3> shading = GetRaySceneShadingBufferData(*frame.Shading);
+        return {shading[0], shading[1], shading[2], RaySceneData(frame.Lights->GetShaderLights())};
     }
-}
+} // namespace Evans::Renderer

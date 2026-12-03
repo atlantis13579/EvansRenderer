@@ -1,3 +1,6 @@
+
+#include "TextureSampling.hlsli"
+
 // Independent DX11 single-map depth producer.
 // Williams, "Casting curved shadows on curved surfaces" (SIGGRAPH 1978):
 // https://doi.org/10.1145/800248.807402
@@ -52,14 +55,22 @@ ShadowVaryings VSMain(ShadowVertex vertex)
 }
 void PSMain(ShadowVaryings input)
 {
-    float diffuseOpacity = TextureFlags.x != 0u ? DiffuseMap.Sample(SurfaceSampler, input.UV).a : 1.0f;
-    float mappedOpacity = TextureFlags.z != 0u ? OpacityMap.Sample(SurfaceSampler, input.UV).r : 1.0f;
+    float diffuseOpacity =
+        TextureFlags.x != 0u ? EVSample(DiffuseMap, SurfaceSampler, input.UV, TextureFlags.x).a : 1.0f;
+    float mappedOpacity =
+        TextureFlags.z != 0u ? EVSample(OpacityMap, SurfaceSampler, input.UV, TextureFlags.z).r : 1.0f;
     float coverage = saturate(input.Opacity * MaterialParameters.y * diffuseOpacity * mappedOpacity);
     float cutoff = MaterialParameters.z;
-    if (cutoff > 0.0f) clip(coverage - cutoff);
+    if (cutoff > 0.0f)
+    {
+        clip(coverage - cutoff);
+    }
     else if (RenderParameters.w > EnabledThreshold)
     {
-        if (coverage <= 0.0f) discard;
+        if (coverage <= 0.0f)
+        {
+            discard;
+        }
         float threshold = frac(CoverageNoiseScale * frac(dot(floor(input.Position.xy), CoverageNoiseDirection)));
         clip(coverage - threshold);
     }

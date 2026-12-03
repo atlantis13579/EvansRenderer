@@ -1,16 +1,23 @@
 #version 310 es
+precision highp float;
+precision highp int;
+
+#include "TextureSampling.glsl"
+
 #ifdef EVANS_VERTEX_STAGE
 
 // Native line primitives have no face classification. Reject all endpoints of a
 // back-facing original triangle, retaining the native line coverage and clipping.
 invariant gl_Position;
-layout(location=15) in highp vec4 WireFacePlane;
+layout(location = 15) in highp vec4 WireFacePlane;
 uniform highp int WireFaceCull;
 uniform highp vec4 WireFaceCamera;
 void CullWireFace()
 {
-    if (WireFaceCull!=0 && dot(WireFacePlane,WireFaceCamera)<=0.0)
-        gl_Position=vec4(0.0,0.0,2.0,1.0);
+    if (WireFaceCull != 0 && dot(WireFacePlane, WireFaceCamera) <= 0.0)
+    {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    }
 }
 #endif
 #ifdef EVANS_CONTACT_DEPTH
@@ -48,9 +55,18 @@ const float EnabledThreshold = 0.5;
 void main()
 {
     float alpha = VertexColor.a * MaterialParameters.y;
-    if (TextureFlags.x > EnabledThreshold) alpha *= texture(DiffuseMap, TexCoord).a;
-    if (TextureFlags.z > EnabledThreshold) alpha *= texture(OpacityMap, TexCoord).r;
-    if (MaterialParameters.z > 0.0 && clamp(alpha, 0.0, 1.0) < MaterialParameters.z) discard;
+    if (TextureFlags.x > EnabledThreshold)
+    {
+        alpha *= EVSample(DiffuseMap, TexCoord, float(TextureFlags.x)).a;
+    }
+    if (TextureFlags.z > EnabledThreshold)
+    {
+        alpha *= EVSample(OpacityMap, TexCoord, float(TextureFlags.z)).r;
+    }
+    if (MaterialParameters.z > 0.0 && clamp(alpha, 0.0, 1.0) < MaterialParameters.z)
+    {
+        discard;
+    }
 }
 #endif
 #else
@@ -91,7 +107,9 @@ const float DepthRoundoff = 4.0 * FloatEpsilon;
 const float BeyondSegment = 2.0;
 
 ivec2 NativePixel(ivec2 canonical)
-{ return ivec2(canonical.x, int(ImageAndBudget.y) - 1 - canonical.y); }
+{
+    return ivec2(canonical.x, int(ImageAndBudget.y) - 1 - canonical.y);
+}
 float ReadDepth(ivec2 pixel, int sampleIndex)
 {
 #ifdef EVANS_MULTISAMPLE
@@ -104,41 +122,55 @@ float AxialDepth(float stored)
 {
     float nearPlane = DepthMetric.x, farPlane = DepthMetric.y;
     return DepthMetric.z > Half ? nearPlane * farPlane / (farPlane - stored * (farPlane - nearPlane))
-        : mix(nearPlane, farPlane, stored);
+                                : mix(nearPlane, farPlane, stored);
 }
 bool RestrictSegment(float first, float last, inout vec2 interval)
 {
-    if (first < 0.0 && last < 0.0) return false;
+    if (first < 0.0 && last < 0.0)
+    {
+        return false;
+    }
     if ((first < 0.0) != (last < 0.0))
     {
         float crossing = first / (first - last);
-        if (first < 0.0) interval.x = max(interval.x, crossing);
-        else interval.y = min(interval.y, crossing);
+        if (first < 0.0)
+        {
+            interval.x = max(interval.x, crossing);
+        }
+        else
+        {
+            interval.y = min(interval.y, crossing);
+        }
     }
     return interval.x < interval.y;
 }
 bool ClipRay(vec4 a, vec4 b, out vec2 interval)
 {
     interval = vec2(0.0, 1.0);
-    return RestrictSegment(a.w - DepthMetric.w, b.w - DepthMetric.w, interval)
-        && RestrictSegment(a.w + a.x, b.w + b.x, interval)
-        && RestrictSegment(a.w - a.x, b.w - b.x, interval)
-        && RestrictSegment(a.w + a.y, b.w + b.y, interval)
-        && RestrictSegment(a.w - a.y, b.w - b.y, interval)
-        && RestrictSegment(a.z, b.z, interval)
-        && RestrictSegment(a.w - a.z, b.w - b.z, interval);
+    return RestrictSegment(a.w - DepthMetric.w, b.w - DepthMetric.w, interval) &&
+           RestrictSegment(a.w + a.x, b.w + b.x, interval) && RestrictSegment(a.w - a.x, b.w - b.x, interval) &&
+           RestrictSegment(a.w + a.y, b.w + b.y, interval) && RestrictSegment(a.w - a.y, b.w - b.y, interval) &&
+           RestrictSegment(a.z, b.z, interval) && RestrictSegment(a.w - a.z, b.w - b.z, interval);
 }
 vec2 ScreenPixel(vec4 projected)
-{ return (projected.xy / projected.w * vec2(Half, -Half) + Half) * vec2(ImageAndBudget.xy); }
+{
+    return (projected.xy / projected.w * vec2(Half, -Half) + Half) * vec2(ImageAndBudget.xy);
+}
 
 float TraceVisibility(vec3 receiver, ivec2 receiverCell, int sampleIndex)
 {
     bool directional = LightPositionType.w < Half;
     vec3 towardLight = directional ? LightDirection.xyz : LightPositionType.xyz - receiver;
     float lightDistance = length(towardLight);
-    if (lightDistance <= DirectionEpsilon) return 1.0;
+    if (lightDistance <= DirectionEpsilon)
+    {
+        return 1.0;
+    }
     float rayLength = directional ? TraceParameters.x : min(TraceParameters.x, lightDistance);
-    if (rayLength <= TraceParameters.y) return 1.0;
+    if (rayLength <= TraceParameters.y)
+    {
+        return 1.0;
+    }
     // Directional vectors are normalized by the host contract. Normalizing a
     // second time perturbs corner ownership without adding useful precision.
     vec3 direction = directional ? towardLight : towardLight / lightDistance;
@@ -147,13 +179,19 @@ float TraceVisibility(vec3 receiver, ivec2 receiverCell, int sampleIndex)
     vec4 first = Camera * vec4(firstWorld, 1.0);
     vec4 last = Camera * vec4(lastWorld, 1.0);
     vec2 clipInterval;
-    if (!ClipRay(first, last, clipInterval)) return 1.0;
+    if (!ClipRay(first, last, clipInterval))
+    {
+        return 1.0;
+    }
     // Reproject clipped world endpoints; avoid cancellation from interpolating
     // already projected endpoints close to the positive-W guard.
     first = Camera * vec4(mix(firstWorld, lastWorld, clipInterval.x), 1.0);
     last = Camera * vec4(mix(firstWorld, lastWorld, clipInterval.y), 1.0);
     vec2 screenStart = ScreenPixel(first), delta = ScreenPixel(last) - screenStart;
-    if (max(abs(delta.x), abs(delta.y)) <= DirectionEpsilon) return 1.0;
+    if (max(abs(delta.x), abs(delta.y)) <= DirectionEpsilon)
+    {
+        return 1.0;
+    }
     // Projected coordinates retain viewport-scale roundoff even when only a
     // fraction of a pixel survives clipping. Convert that error to progress.
     float pixelUncertainty = CrossingTolerance * float(max(ImageAndBudget.x, ImageAndBudget.y));
@@ -172,7 +210,10 @@ float TraceVisibility(vec3 receiver, ivec2 receiverCell, int sampleIndex)
         if (delta[axis] < 0.0)
         {
             directionCell[axis] = -1;
-            if (screenStart[axis] == floor(screenStart[axis])) --cell[axis];
+            if (screenStart[axis] == floor(screenStart[axis]))
+            {
+                --cell[axis];
+            }
         }
         cell[axis] = clamp(cell[axis], 0, extent[axis] - 1);
         if (abs(delta[axis]) > DirectionEpsilon)
@@ -185,7 +226,10 @@ float TraceVisibility(vec3 receiver, ivec2 receiverCell, int sampleIndex)
     float begin = 0.0;
     for (uint visited = 0u; visited < ImageAndBudget.z && begin < 1.0; ++visited)
     {
-        if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, extent))) return 1.0;
+        if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, extent)))
+        {
+            return 1.0;
+        }
         float end = min(1.0, min(crossing.x, crossing.y));
         float stored = ReadDepth(cell, sampleIndex);
         if (end > begin + intervalTolerance && any(notEqual(cell, receiverCell)) && stored < ClearDepth)
@@ -195,23 +239,38 @@ float TraceVisibility(vec3 receiver, ivec2 receiverCell, int sampleIndex)
             float exitDepth = mix(axialOverW.x, axialOverW.y, end) / mix(reciprocalW.x, reciprocalW.y, end);
             // Positive W makes axial depth monotonic on this cell interval.
             // Resolvable interval overlap proves a hit without solving its position.
-            float depthUncertainty = DepthRoundoff * max(1.0,
-                max(max(abs(front), abs(back)), max(abs(entryDepth), abs(exitDepth))));
+            float depthUncertainty =
+                DepthRoundoff * max(1.0, max(max(abs(front), abs(back)), max(abs(entryDepth), abs(exitDepth))));
             if (max(entryDepth, exitDepth) >= front + depthUncertainty &&
-                min(entryDepth, exitDepth) <= back - depthUncertainty) return 0.0;
+                min(entryDepth, exitDepth) <= back - depthUncertainty)
+            {
+                return 0.0;
+            }
         }
-        if (end >= 1.0) return 1.0;
+        if (end >= 1.0)
+        {
+            return 1.0;
+        }
         begin = max(begin, end);
         for (int axis = 0; axis < 2; ++axis)
+        {
             if (crossing[axis] <= end + cornerTolerance)
-            { begin = max(begin, crossing[axis]); cell[axis] += directionCell[axis]; crossing[axis] += increment[axis]; }
+            {
+                begin = max(begin, crossing[axis]);
+                cell[axis] += directionCell[axis];
+                crossing[axis] += increment[axis];
+            }
+        }
     }
     return 1.0; // Missing/off-screen geometry and exhausted budgets remain lit.
 }
 void main()
 {
     uvec3 invocation = gl_GlobalInvocationID;
-    if (any(greaterThanEqual(invocation.xy, ImageAndBudget.xy)) || invocation.z >= ImageAndBudget.w) return;
+    if (any(greaterThanEqual(invocation.xy, ImageAndBudget.xy)) || invocation.z >= ImageAndBudget.w)
+    {
+        return;
+    }
     ivec2 pixel = ivec2(invocation.xy);
     int sampleIndex = int(invocation.z);
     float stored = ReadDepth(pixel, sampleIndex), visibility = 1.0;
@@ -222,7 +281,10 @@ void main()
         vec2 ndc = canonicalPosition / vec2(ImageAndBudget.xy) * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
         vec4 homogeneous = InverseCamera * vec4(ndc, stored, 1.0);
         vec3 receiver = homogeneous.xyz / homogeneous.w;
-        if (!any(isnan(receiver)) && !any(isinf(receiver))) visibility = TraceVisibility(receiver, pixel, sampleIndex);
+        if (!any(isnan(receiver)) && !any(isinf(receiver)))
+        {
+            visibility = TraceVisibility(receiver, pixel, sampleIndex);
+        }
     }
     imageStore(Visibility, ivec3(NativePixel(pixel), sampleIndex), vec4(visibility));
 }

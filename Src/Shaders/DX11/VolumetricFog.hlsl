@@ -37,7 +37,10 @@ float3 WorldPosition(float2 uv, float depth)
 }
 float4 EndpointTransport(float2 uv, uint endpoint)
 {
-    if (endpoint == 0) return IdentityTransport;
+    if (endpoint == 0)
+    {
+        return IdentityTransport;
+    }
     float2 halfCell = 0.5f / FogViewportGrid.zw;
     float2 cellUV = clamp(uv, halfCell, 1 - halfCell);
     cellUV.x = (cellUV.x + endpoint - 1) / FogOptions.y;
@@ -47,7 +50,8 @@ float4 IntegratedTransport(float2 uv, float depth)
 {
     float3 start = WorldPosition(uv, 0);
     float rayExtent = min(length(WorldPosition(uv, 1) - start), FogMedium.w);
-    float endpoint = saturate(length(WorldPosition(uv, depth) - start) / max(rayExtent, MinimumRayLength)) * FogOptions.y;
+    float endpoint =
+        saturate(length(WorldPosition(uv, depth) - start) / max(rayExtent, MinimumRayLength)) * FogOptions.y;
     uint lower = (uint)floor(endpoint);
     uint upper = min(lower + 1, FogOptions.y);
     return lerp(EndpointTransport(uv, lower), EndpointTransport(uv, upper), frac(endpoint));
@@ -77,7 +81,10 @@ float4 Integrate(float4 position)
 }
 float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
 {
-    if (FogOptions.x == IntegratePass) return Integrate(position);
+    if (FogOptions.x == IntegratePass)
+    {
+        return Integrate(position);
+    }
     int2 pixel = int2(position.xy);
     float4 color = SceneColor.Load(int3(pixel, 0));
     float4 transport = IntegratedTransport(position.xy / FogViewportGrid.xy, SceneDepth.Load(int3(pixel, 0)));

@@ -15,6 +15,14 @@ namespace Evans::Techniques
         bool RayFallback = true;
     };
     inline bool operator==(HybridRenderingSettings a, HybridRenderingSettings b) noexcept
-    { return a.ScreenSpace == b.ScreenSpace && a.RayFallback == b.RayFallback; }
-    enum class HybridRenderingPass : std::uint32_t { Trace, Horizontal, Vertical, Composite };
-}
+    {
+        return a.ScreenSpace == b.ScreenSpace && a.RayFallback == b.RayFallback;
+    }
+    enum class HybridRenderingPass : std::uint32_t
+    {
+        Trace,
+        Horizontal,
+        Vertical,
+        Composite
+    };
+} // namespace Evans::Techniques

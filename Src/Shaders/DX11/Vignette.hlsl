@@ -9,7 +9,11 @@ Texture2D<float4> SceneColor : register(t0);
 SamplerState ClampSampler : register(s0);
 static const float InnerRadiusSquared = 0.2f;
 static const float OuterRadiusSquared = 0.8f;
-struct ScreenVertex { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 ScreenVertex VSMain(uint vertexId : SV_VertexID)
 {
     ScreenVertex output;

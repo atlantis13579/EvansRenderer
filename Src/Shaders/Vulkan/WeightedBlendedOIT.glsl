@@ -7,8 +7,8 @@
 void main()
 {
     const float FullscreenCorner = 3.0;
-    gl_Position = vec4(gl_VertexIndex == 1 ? FullscreenCorner : -1.0,
-        gl_VertexIndex == 2 ? FullscreenCorner : -1.0, 0.0, 1.0);
+    gl_Position =
+        vec4(gl_VertexIndex == 1 ? FullscreenCorner : -1.0, gl_VertexIndex == 2 ? FullscreenCorner : -1.0, 0.0, 1.0);
 }
 #else
 layout(location = 0) out vec4 TransparentLayer;
@@ -32,9 +32,11 @@ void main()
     float transmission = texelFetch(UncoveredFraction, position, 0).r;
 #endif
     TransparentLayer = vec4(0.0);
-    if (sum.a <= 0.0) return;
+    if (sum.a <= 0.0)
+    {
+        return;
+    }
     const float HalfFloatSceneLimit = 65504.0;
-    TransparentLayer = vec4(clamp(sum.rgb / sum.a, 0.0, HalfFloatSceneLimit),
-        1.0 - clamp(transmission, 0.0, 1.0));
+    TransparentLayer = vec4(clamp(sum.rgb / sum.a, 0.0, HalfFloatSceneLimit), 1.0 - clamp(transmission, 0.0, 1.0));
 }
 #endif

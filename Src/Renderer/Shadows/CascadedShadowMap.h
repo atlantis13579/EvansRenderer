@@ -4,7 +4,7 @@
 
 namespace Evans::Renderer
 {
-    inline constexpr auto MaximumShadowCascades = Techniques::MaximumShadowCascades;
+    inline constexpr const unsigned int MaximumShadowCascades = Techniques::MaximumShadowCascades;
     using CascadedShadowSettings = Techniques::CascadedShadowSettings;
     using Techniques::SanitizeCascadedShadowSettings;
 
@@ -26,7 +26,7 @@ namespace Evans::Renderer
     struct ShadowCascade
     {
         Matrix4 LightViewProjection;
-        std::array<Float3, 8> ReceiverCorners {};
+        std::array<Float3, 8> ReceiverCorners{};
         float FitNearDistance = 0.0f;
         float FarDistance = 0.0f;
         float BlendStartDistance = 0.0f;
@@ -37,7 +37,7 @@ namespace Evans::Renderer
 
     struct CascadedShadowFrame
     {
-        std::array<ShadowCascade, MaximumShadowCascades> Cascades {};
+        std::array<ShadowCascade, MaximumShadowCascades> Cascades{};
         Float4 EyeDepthPlane; // dot(plane, worldPosition) gives positive eye distance
         std::uint32_t CascadeCount = 0;
         float NearDistance = 0.0f;
@@ -57,12 +57,14 @@ namespace Evans::Renderer
     struct CascadedShadowState
     {
         CascadedShadowFrame Frame;
-        std::array<TextureHandle, MaximumShadowCascades> Maps {};
+        std::array<TextureHandle, MaximumShadowCascades> Maps{};
         int MapResolution = 0;
     };
 
     [[nodiscard]] bool BuildCascadedShadowFrame(const CascadedShadowCamera& camera, const SceneLight& light,
-        const std::vector<ShadowCasterBounds>& casters, const CascadedShadowSettings& settings,
-        int mapResolution, float filterRadiusTexels, CascadedShadowFrame& output, std::string& error);
+                                                const std::vector<ShadowCasterBounds>& casters,
+                                                const CascadedShadowSettings& settings, int mapResolution,
+                                                float filterRadiusTexels, CascadedShadowFrame& output,
+                                                std::string& error);
     [[nodiscard]] ShadowCascadeSelection SelectShadowCascade(const CascadedShadowFrame& frame, float eyeDistance);
-}
+} // namespace Evans::Renderer

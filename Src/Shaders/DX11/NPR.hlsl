@@ -13,7 +13,10 @@ cbuffer PostConstants : register(b0)
     float4 NprTone;
 };
 Texture2D<float4> SceneColor : register(t0);
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint vertexId : SV_VertexID)
 {
     float2 corner = float2((vertexId << 1u) & 2u, vertexId & 2u);
@@ -27,8 +30,8 @@ float3 DisplayEncode(float3 value)
     const float PowerScale = 1.055, PowerOffset = 0.055, Exponent = 2.4;
     float3 power = PowerScale * pow(saturate(value), 1.0 / Exponent) - PowerOffset;
     return float3(value.r <= LinearThreshold ? value.r * LinearScale : power.r,
-        value.g <= LinearThreshold ? value.g * LinearScale : power.g,
-        value.b <= LinearThreshold ? value.b * LinearScale : power.b);
+                  value.g <= LinearThreshold ? value.g * LinearScale : power.g,
+                  value.b <= LinearThreshold ? value.b * LinearScale : power.b);
 }
 float3 DisplayDecode(float3 value)
 {
@@ -36,8 +39,8 @@ float3 DisplayDecode(float3 value)
     const float PowerScale = 1.055, PowerOffset = 0.055, Exponent = 2.4;
     float3 power = pow((value + PowerOffset) / PowerScale, Exponent);
     return float3(value.r <= EncodedThreshold ? value.r / LinearScale : power.r,
-        value.g <= EncodedThreshold ? value.g / LinearScale : power.g,
-        value.b <= EncodedThreshold ? value.b / LinearScale : power.b);
+                  value.g <= EncodedThreshold ? value.g / LinearScale : power.g,
+                  value.b <= EncodedThreshold ? value.b / LinearScale : power.b);
 }
 float LumaAt(int2 pixel, int2 extent)
 {
@@ -52,13 +55,12 @@ float Contour(int2 pixel, int2 extent)
     float2 sigma = NprEdge.x * float2(1, GaussianScaleRatio);
     int radius = min(MaximumKernelRadius, int(ceil(GaussianSupportSigma * sigma.y)));
     float2 weightedLuma = 0, normalization = 0;
-    [loop] for (int y = -radius; y <= radius; ++y)
-        [loop] for (int x = -radius; x <= radius; ++x)
-        {
-            float2 weight = exp(-float(x * x + y * y) / (2 * sigma * sigma));
-            weightedLuma += weight * LumaAt(pixel + int2(x, y), extent);
-            normalization += weight;
-        }
+    [loop] for (int y = -radius; y <= radius; ++y)[loop] for (int x = -radius; x <= radius; ++x)
+    {
+        float2 weight = exp(-float(x * x + y * y) / (2 * sigma * sigma));
+        weightedLuma += weight * LumaAt(pixel + int2(x, y), extent);
+        normalization += weight;
+    }
     float2 blurred = weightedLuma / normalization;
     float response = blurred.x - NprEdge.y * blurred.y;
     // 1 + tanh(phi * (D - epsilon)), evaluated without overflowing exp.
@@ -74,7 +76,8 @@ float HatchLine(float2 pixel, float2 normal)
 }
 float4 PSMain(ScreenVertex input) : SV_TARGET
 {
-    uint width, height; SceneColor.GetDimensions(width, height);
+    uint width, height;
+    SceneColor.GetDimensions(width, height);
     int2 pixel = int2(input.Position.xy), extent = int2(width, height);
     float4 source = SceneColor.Load(int3(pixel, 0));
     float3 display = saturate(DisplayEncode(source.rgb));
@@ -84,12 +87,13 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
     const float MiddleHatchThreshold = 0.5, DarkHatchThreshold = 0.75;
     const float DiagonalNormalization = 0.7071067811865475;
     float darkness = 1 - dot(display, Rec709Luma);
-    float3 activation = smoothstep(float3(LightHatchThreshold, MiddleHatchThreshold, DarkHatchThreshold) - ToneTransition,
-        float3(LightHatchThreshold, MiddleHatchThreshold, DarkHatchThreshold) + ToneTransition, darkness);
+    float3 activation =
+        smoothstep(float3(LightHatchThreshold, MiddleHatchThreshold, DarkHatchThreshold) - ToneTransition,
+                   float3(LightHatchThreshold, MiddleHatchThreshold, DarkHatchThreshold) + ToneTransition, darkness);
     float2 normal = NprHatch.zw;
-    float3 strokes = float3(HatchLine(input.Position.xy, normal),
-        HatchLine(input.Position.xy, float2(-normal.y, normal.x)),
-        HatchLine(input.Position.xy, float2(normal.x - normal.y, normal.x + normal.y) * DiagonalNormalization));
+    float3 strokes =
+        float3(HatchLine(input.Position.xy, normal), HatchLine(input.Position.xy, float2(-normal.y, normal.x)),
+               HatchLine(input.Position.xy, float2(normal.x - normal.y, normal.x + normal.y) * DiagonalNormalization));
     float3 transmission = 1 - strokes * activation * NprStyle.y;
     float levels = NprTone.x - 1;
     float3 posterized = floor(display * levels + 0.5) / levels;

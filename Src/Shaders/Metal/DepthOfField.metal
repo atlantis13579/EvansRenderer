@@ -9,10 +9,13 @@ using namespace metal;
 struct DepthOfFieldUniforms
 {
     float4 ViewportRadius; // Inverse dimensions and maximum pixel radius.
-    float4 CoCScaleBias; // Depth slope, intercept, infinite-depth radius, perspective flag.
+    float4 CoCScaleBias;   // Depth slope, intercept, infinite-depth radius, perspective flag.
     uint4 Options;
 };
-struct DepthOfFieldVertex { float4 Position [[position]]; };
+struct DepthOfFieldVertex
+{
+    float4 Position [[position]];
+};
 constant uint CompositePass = 1;
 constant float Pi = 3.141592653589793;
 constant float ClearDepth = 1.0;
@@ -26,8 +29,9 @@ constant float MaximumHalfFloatRadiance = 65504.0;
 vertex DepthOfFieldVertex DepthOfFieldVertexMain(uint index [[vertex_id]])
 {
     const float FullscreenExtent = 3.0;
-    float2 point = index == 0 ? float2(-1.0) :
-        index == 1 ? float2(FullscreenExtent, -1.0) : float2(-1.0, FullscreenExtent);
+    float2 point = index == 0   ? float2(-1.0)
+                   : index == 1 ? float2(FullscreenExtent, -1.0)
+                                : float2(-1.0, FullscreenExtent);
     return {float4(point, 0.0, 1.0)};
 }
 float CircleRadius(uint2 pixel, constant DepthOfFieldUniforms& uniforms, depth2d<float, access::read> depth)
@@ -35,8 +39,9 @@ float CircleRadius(uint2 pixel, constant DepthOfFieldUniforms& uniforms, depth2d
     float hardwareDepth = depth.read(pixel);
     // Inverse optical distance is affine in hardware depth. Coefficients come
     // from the physical lens; background depth has a finite infinite-distance limit.
-    float signedRadius = hardwareDepth >= ClearDepth ? uniforms.CoCScaleBias.z :
-        hardwareDepth * uniforms.CoCScaleBias.x + uniforms.CoCScaleBias.y;
+    float signedRadius = hardwareDepth >= ClearDepth
+                             ? uniforms.CoCScaleBias.z
+                             : hardwareDepth * uniforms.CoCScaleBias.x + uniforms.CoCScaleBias.y;
     return clamp(signedRadius, -uniforms.ViewportRadius.z, uniforms.ViewportRadius.z);
 }
 float FootprintWeight(float radius, float separation)
@@ -49,13 +54,17 @@ float DefocusBlend(float radius)
     return smoothstep(MinimumBlurRadius, FullBlurRadius, radius);
 }
 fragment float4 DepthOfFieldFragmentMain(DepthOfFieldVertex input [[stage_in]],
-    constant DepthOfFieldUniforms& uniforms [[buffer(0)]],
-    texture2d<float, access::read> source [[texture(0)]], depth2d<float, access::read> depth [[texture(1)]])
+                                         constant DepthOfFieldUniforms& uniforms [[buffer(0)]],
+                                         texture2d<float, access::read> source [[texture(0)]],
+                                         depth2d<float, access::read> depth [[texture(1)]])
 {
     uint2 pixel = uint2(input.Position.xy);
     float4 center = source.read(pixel);
     if (uniforms.Options.x == CompositePass || uniforms.ViewportRadius.z <= 0.0 || uniforms.CoCScaleBias.w <= 0.0 ||
-        (uniforms.CoCScaleBias.x == 0.0 && uniforms.CoCScaleBias.y == 0.0)) return center;
+        (uniforms.CoCScaleBias.x == 0.0 && uniforms.CoCScaleBias.y == 0.0))
+    {
+        return center;
+    }
     int2 dimensions(source.get_width(), source.get_height());
     float centerRadius = CircleRadius(pixel, uniforms, depth);
     float footprintLimit = uniforms.ViewportRadius.z + PixelFootprintRadius;
@@ -65,11 +74,15 @@ fragment float4 DepthOfFieldFragmentMain(DepthOfFieldVertex input [[stage_in]],
     float foregroundWeight = 0.0;
     float backgroundWeight = 0.0;
     for (int row = -bound; row <= bound; ++row)
+    {
         for (int column = -bound; column <= bound; ++column)
         {
             int2 offset(column, row);
             float separation = length(float2(offset));
-            if (separation > footprintLimit) continue;
+            if (separation > footprintLimit)
+            {
+                continue;
+            }
             // Edge extension repeats source texels while retaining the disk offset.
             uint2 neighbor = uint2(clamp(int2(pixel) + offset, int2(0), dimensions - 1));
             float radius = CircleRadius(neighbor, uniforms, depth);
@@ -89,10 +102,15 @@ fragment float4 DepthOfFieldFragmentMain(DepthOfFieldVertex input [[stage_in]],
                 backgroundWeight += weight;
             }
         }
+    }
     float3 radiance = center.rgb;
     if (backgroundWeight > MinimumGatherWeight)
+    {
         radiance = mix(radiance, backgroundSum / backgroundWeight, DefocusBlend(abs(centerRadius)));
+    }
     if (foregroundWeight > MinimumGatherWeight)
+    {
         radiance = mix(radiance, foregroundSum / foregroundWeight, saturate(foregroundWeight));
+    }
     return float4(min(radiance, MaximumHalfFloatRadiance), center.a);
 }

@@ -5,6 +5,6 @@
 namespace Evans::Editor
 {
 
-[[nodiscard]] std::filesystem::path ResolveContentRoot();
+    [[nodiscard]] std::filesystem::path ResolveContentRoot();
 
 } // namespace Evans::Editor

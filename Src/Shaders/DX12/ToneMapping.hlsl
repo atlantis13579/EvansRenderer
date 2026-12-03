@@ -15,7 +15,11 @@ static const float CurveB = 0.03f;
 static const float CurveC = 2.43f;
 static const float CurveD = 0.59f;
 static const float CurveE = 0.14f;
-struct FullscreenOutput { float4 Position : SV_POSITION; float2 UV : TEXCOORD0; };
+struct FullscreenOutput
+{
+    float4 Position : SV_POSITION;
+    float2 UV : TEXCOORD0;
+};
 FullscreenOutput VSMain(uint id : SV_VertexID)
 {
     FullscreenOutput result;
@@ -28,7 +32,13 @@ float4 PSMain(FullscreenOutput fragment) : SV_TARGET
     float4 source = SourceColor.SampleLevel(ClampSampler, fragment.UV, 0);
     float3 radiance = max(source.rgb, 0.0f) * GradeExposure.z;
     float3 display;
-    if (PassToneMapping.y == ReinhardMode) display = radiance / (radiance + 1.0f);
-    else display = (radiance * (radiance * CurveA + CurveB)) / (radiance * (radiance * CurveC + CurveD) + CurveE);
+    if (PassToneMapping.y == ReinhardMode)
+    {
+        display = radiance / (radiance + 1.0f);
+    }
+    else
+    {
+        display = (radiance * (radiance * CurveA + CurveB)) / (radiance * (radiance * CurveC + CurveD) + CurveE);
+    }
     return float4(saturate(display), source.a);
 }

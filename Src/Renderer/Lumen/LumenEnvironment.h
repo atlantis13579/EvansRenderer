@@ -10,18 +10,21 @@ namespace Evans::Renderer
     // This procedural environment needs no new texture assets.
     struct LumenEnvironmentLobe
     {
-        Float3 Radiance{},Direction{0,1,0};
-        float Exponent=1;
+        Float3 Radiance{}, Direction{0, 1, 0};
+        float Exponent = 1;
         bool operator==(const LumenEnvironmentLobe& b) const noexcept
-        { return Radiance.X==b.Radiance.X && Radiance.Y==b.Radiance.Y && Radiance.Z==b.Radiance.Z &&
-            Direction.X==b.Direction.X && Direction.Y==b.Direction.Y && Direction.Z==b.Direction.Z && Exponent==b.Exponent; }
+        {
+            return Radiance.X == b.Radiance.X && Radiance.Y == b.Radiance.Y && Radiance.Z == b.Radiance.Z &&
+                   Direction.X == b.Direction.X && Direction.Y == b.Direction.Y && Direction.Z == b.Direction.Z &&
+                   Exponent == b.Exponent;
+        }
     };
     struct alignas(16) LumenEnvironmentFrame
     {
-        Float4 AxisPower{0,1,0,1};
+        Float4 AxisPower{0, 1, 0, 1};
         Float4 Radiance{};
     };
-    static_assert(sizeof(LumenEnvironmentFrame)==32,"Lumen environment ABI changed");
+    static_assert(sizeof(LumenEnvironmentFrame) == 32, "Lumen environment ABI changed");
     LumenEnvironmentLobe MakeLumenEnvironmentLobe(const Techniques::LumenSettings& settings) noexcept;
-    bool BuildLumenEnvironmentFrame(const LumenEnvironmentLobe&,LumenEnvironmentFrame&,std::string& error);
-}
+    bool BuildLumenEnvironmentFrame(const LumenEnvironmentLobe&, LumenEnvironmentFrame&, std::string& error);
+} // namespace Evans::Renderer

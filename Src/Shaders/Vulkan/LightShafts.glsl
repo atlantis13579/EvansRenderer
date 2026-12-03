@@ -13,11 +13,12 @@ void main()
 #else
 layout(set = 0, binding = 0, std140) uniform ShaftFrame
 {
-    vec4 ProjectedDisk; // source UV, canonical depth, radius in image heights
-    vec4 LightAndGain; // source RGB radiance, scattering strength
+    vec4 ProjectedDisk;   // source UV, canonical depth, radius in image heights
+    vec4 LightAndGain;    // source RGB radiance, scattering strength
     vec4 DecayBiasExtent; // optical decay, depth comparison bias, viewport XY
     uvec4 SamplesStageVisible;
-} Shaft;
+}
+Shaft;
 layout(set = 0, binding = 1) uniform sampler2D InputColor;
 layout(set = 0, binding = 2) uniform sampler2D InputDepth;
 layout(set = 0, binding = 3) uniform sampler2D InputMask;
@@ -29,7 +30,10 @@ const float HalfStorageCeiling = 65504.0;
 float MaskSample(ivec2 location)
 {
     ivec2 size = textureSize(InputMask, 0);
-    if (any(lessThan(location, ivec2(0))) || any(greaterThanEqual(location, size))) return 0.0;
+    if (any(lessThan(location, ivec2(0))) || any(greaterThanEqual(location, size)))
+    {
+        return 0.0;
+    }
     return texelFetch(InputMask, location, 0).r;
 }
 float FilterMask(vec2 uv)
@@ -39,9 +43,8 @@ float FilterMask(vec2 uv)
     vec2 texelPosition = uv * Shaft.DecayBiasExtent.zw - 0.5;
     ivec2 lower = ivec2(floor(texelPosition));
     vec2 amount = fract(texelPosition);
-    vec2 rows = vec2(
-        mix(MaskSample(lower), MaskSample(lower + ivec2(1, 0)), amount.x),
-        mix(MaskSample(lower + ivec2(0, 1)), MaskSample(lower + ivec2(1, 1)), amount.x));
+    vec2 rows = vec2(mix(MaskSample(lower), MaskSample(lower + ivec2(1, 0)), amount.x),
+                     mix(MaskSample(lower + ivec2(0, 1)), MaskSample(lower + ivec2(1, 1)), amount.x));
     return mix(rows.x, rows.y, amount.y);
 }
 void main()
@@ -63,7 +66,11 @@ void main()
         return;
     }
     vec4 opaque = texelFetch(InputColor, pixel, 0);
-    if (Shaft.SamplesStageVisible.z == 0u) { OutputColor = opaque; return; }
+    if (Shaft.SamplesStageVisible.z == 0u)
+    {
+        OutputColor = opaque;
+        return;
+    }
     float transport = 0.0;
     uint samples = Shaft.SamplesStageVisible.x;
     for (uint index = 0u; index < samples; ++index)

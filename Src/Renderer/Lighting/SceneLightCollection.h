@@ -10,23 +10,36 @@ namespace Evans::Renderer
     // draws keep their old shared snapshot alive until they finish.
     class SceneLightCollection final
     {
-    public:
+      public:
         // Range is canonicalized before packing or bounding. Invalid light data,
         // shadow selection or capacity is rejected without publishing a prefix.
-        [[nodiscard]] static std::shared_ptr<const SceneLightCollection> Create(
-            std::vector<SceneLight> lights, std::int32_t shadowLightIndex, std::string& error);
+        [[nodiscard]] static std::shared_ptr<const SceneLightCollection> Create(std::vector<SceneLight> lights,
+                                                                                std::int32_t shadowLightIndex,
+                                                                                std::string& error);
 
-        [[nodiscard]] const std::vector<SceneLight>& GetLights() const noexcept { return Lights; }
-        [[nodiscard]] const std::vector<ShaderLight>& GetShaderLights() const noexcept { return ShaderLights; }
-        [[nodiscard]] const std::vector<ForwardPlusLightBounds>& GetBounds() const noexcept { return Bounds; }
-        [[nodiscard]] std::int32_t GetShadowLightIndex() const noexcept { return ShadowLightIndex; }
+        [[nodiscard]] const std::vector<SceneLight>& GetLights() const noexcept
+        {
+            return Lights;
+        }
+        [[nodiscard]] const std::vector<ShaderLight>& GetShaderLights() const noexcept
+        {
+            return ShaderLights;
+        }
+        [[nodiscard]] const std::vector<ForwardPlusLightBounds>& GetBounds() const noexcept
+        {
+            return Bounds;
+        }
+        [[nodiscard]] std::int32_t GetShadowLightIndex() const noexcept
+        {
+            return ShadowLightIndex;
+        }
 
         // Existing consumers retain the first four lights, replacing the last
         // slot if needed to retain the explicitly selected shadow caster. The
         // full collection and its shadow index are never reordered or truncated.
         void WriteLegacySubset(LightingState& lighting) const noexcept;
 
-    private:
+      private:
         SceneLightCollection() = default;
         std::vector<SceneLight> Lights;
         std::vector<ShaderLight> ShaderLights;
@@ -37,4 +50,4 @@ namespace Evans::Renderer
     // Value equality also accepts equivalent inline/snapshot representations.
     // Pointer identity is a fast path, not the definition of lighting equality.
     [[nodiscard]] bool SameSceneLights(const LightingState& a, const LightingState& b) noexcept;
-}
+} // namespace Evans::Renderer

@@ -15,7 +15,10 @@ cbuffer PostConstants : register(b0)
 Texture2D<float4> SceneColor : register(t0);
 Texture2D<float> SceneDepth : register(t1);
 Texture2D<float4> SceneNormal : register(t2);
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint id : SV_VertexID)
 {
     float2 corner = float2((id << 1u) & 2u, id & 2u);
@@ -29,7 +32,8 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
     SceneColor.GetDimensions(colorWidth, colorHeight);
     SceneDepth.GetDimensions(width, height);
     int2 extent = int2(width, height);
-    int2 pixel = clamp(int2(input.Position.xy * float2(width, height) / float2(colorWidth, colorHeight)), int2(0, 0), extent - 1);
+    int2 pixel = clamp(int2(input.Position.xy * float2(width, height) / float2(colorWidth, colorHeight)), int2(0, 0),
+                       extent - 1);
     float4 color = SceneColor.Load(int3(input.Position.xy, 0));
     float depth = SceneDepth.Load(int3(pixel, 0));
     float3 normal = normalize(SceneNormal.Load(int3(pixel, 0)).xyz + 1.0e-6f);
@@ -42,9 +46,11 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
         depthEdge = max(depthEdge, abs(nextDepth - depth) / max(1.0f - max(nextDepth, depth), 0.001f));
         float3 nextNormal = normalize(SceneNormal.Load(int3(neighbor, 0)).xyz + 1.0e-6f);
         if (depth < 0.999999f && nextDepth < 0.999999f)
+        {
             normalEdge = max(normalEdge, 1.0f - dot(normal, nextNormal));
+        }
     }
     float edge = max(smoothstep(DepthNormalEdge.x, DepthNormalEdge.x * 2.0f, depthEdge),
-        smoothstep(DepthNormalEdge.y, DepthNormalEdge.y + 0.1f, normalEdge));
+                     smoothstep(DepthNormalEdge.y, DepthNormalEdge.y + 0.1f, normalEdge));
     return float4(color.rgb * (1.0f - edge * DepthNormalEdge.z), color.a);
 }

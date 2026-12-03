@@ -14,7 +14,7 @@ namespace Evans::Renderer
         std::uint32_t Width = 0, Height = 0, Samples = 1;
         // Actual fixed raster sample pattern, top-left pixel-centred offsets. Keep the
         // sample index ordering; never use a resolved depth or reorder samples.
-        std::array<Float2, 8> SampleOffsets {};
+        std::array<Float2, 8> SampleOffsets{};
     };
     // Records a single compute producer outside a raster pass, on a compute-capable
     // command buffer. Input/output uses stay in the same queue family. The owner must
@@ -26,22 +26,23 @@ namespace Evans::Renderer
     // Compute pipeline/descriptors are overwritten; graphics state is separate.
     class VulkanContactShadows
     {
-    public:
+      public:
         VulkanContactShadows();
         ~VulkanContactShadows();
         VulkanContactShadows(const VulkanContactShadows&) = delete;
         VulkanContactShadows& operator=(const VulkanContactShadows&) = delete;
         bool Initialize(VulkanABI::VkDevice device, const VulkanABI::VkPhysicalDeviceMemoryProperties& memory,
-            VulkanABI::PFN_vkGetDeviceProcAddr load, std::string& error);
+                        VulkanABI::PFN_vkGetDeviceProcAddr load, std::string& error);
         void Shutdown();
         void BeginFrame();
         void AbortFrame();
         bool Record(VulkanABI::VkCommandBuffer commands, const VulkanContactDepth& input,
-            VulkanABI::VkImageLayout& depthLayout, const ContactShadowDispatch& trace, std::string& error);
+                    VulkanABI::VkImageLayout& depthLayout, const ContactShadowDispatch& trace, std::string& error);
         VulkanABI::VkImage Result() const;
         VulkanABI::VkImageView ResultView() const;
-    private:
+
+      private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
     };
-}
+} // namespace Evans::Renderer

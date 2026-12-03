@@ -46,14 +46,18 @@ bool VisibleBox(constant VisibilityConstants& parameters, const device InstanceR
     for (uint corner = 0; corner < AabbCornerCount; ++corner)
     {
         float4 point((corner & CornerX) ? parameters.BoundsMaximum.x : parameters.BoundsMinimum.x,
-            (corner & CornerY) ? parameters.BoundsMaximum.y : parameters.BoundsMinimum.y,
-            (corner & CornerZ) ? parameters.BoundsMaximum.z : parameters.BoundsMinimum.z, 1.0f);
-        float4 world(dot(object.World[0], point), dot(object.World[1], point), dot(object.World[2], point), dot(object.World[3], point));
+                     (corner & CornerY) ? parameters.BoundsMaximum.y : parameters.BoundsMinimum.y,
+                     (corner & CornerZ) ? parameters.BoundsMaximum.z : parameters.BoundsMinimum.z, 1.0f);
+        float4 world(dot(object.World[0], point), dot(object.World[1], point), dot(object.World[2], point),
+                     dot(object.World[3], point));
         float4 clip(dot(parameters.CullRows[0], world), dot(parameters.CullRows[1], world),
-            dot(parameters.CullRows[2], world), dot(parameters.CullRows[3], world));
+                    dot(parameters.CullRows[2], world), dot(parameters.CullRows[3], world));
         float4 sides(clip.w + clip.x, clip.w - clip.x, clip.w + clip.y, clip.w - clip.y);
         float2 depth(clip.z, clip.w - clip.z);
-        if (!all(isfinite(sides)) || !all(isfinite(depth))) return true;
+        if (!all(isfinite(sides)) || !all(isfinite(depth)))
+        {
+            return true;
+        }
         outsideSides = outsideSides && (sides < -BoundaryTolerance);
         outsideDepth = outsideDepth && (depth < -BoundaryTolerance);
     }
@@ -61,14 +65,18 @@ bool VisibleBox(constant VisibilityConstants& parameters, const device InstanceR
 }
 
 kernel void EvansGpuDrivenCull(constant VisibilityConstants& parameters [[buffer(0)]],
-    const device InstanceRecord* candidates [[buffer(1)]], device InstanceBlock& output [[buffer(2)]],
-    device IndexedCommand& command [[buffer(3)]], uint lane [[thread_index_in_threadgroup]])
+                               const device InstanceRecord* candidates [[buffer(1)]],
+                               device InstanceBlock& output [[buffer(2)]], device IndexedCommand& command [[buffer(3)]],
+                               uint lane [[thread_index_in_threadgroup]])
 {
     // Dispatch exactly one complete group of InstanceCapacity threads. Every
     // lane, including inactive candidates, must participate in every barrier.
     threadgroup uint prefix[InstanceCapacity];
     bool visible = false;
-    if (lane < min(parameters.Draw.w, InstanceCapacity)) visible = parameters.Control.x == 0 || VisibleBox(parameters, candidates[lane]);
+    if (lane < min(parameters.Draw.w, InstanceCapacity))
+    {
+        visible = parameters.Control.x == 0 || VisibleBox(parameters, candidates[lane]);
+    }
     prefix[lane] = visible ? 1 : 0;
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint distance = 1; distance < InstanceCapacity; distance *= 2)
@@ -87,13 +95,16 @@ kernel void EvansGpuDrivenCull(constant VisibilityConstants& parameters [[buffer
             output.Records[destination].NormalWorld[row] = candidates[lane].NormalWorld[row];
             output.Records[destination].PreviousClip[row] = candidates[lane].PreviousClip[row];
         }
-        output.Records[destination].Wind=candidates[lane].Wind;
-        output.Records[destination].Gust=candidates[lane].Gust;
-        output.Records[destination].VegetationHistory=candidates[lane].VegetationHistory;
+        output.Records[destination].Wind = candidates[lane].Wind;
+        output.Records[destination].Gust = candidates[lane].Gust;
+        output.Records[destination].VegetationHistory = candidates[lane].VegetationHistory;
     }
     if (lane == 0)
     {
-        for (uint row = 0; row < MatrixRowCount; ++row) output.Camera[row] = parameters.RenderRows[row];
+        for (uint row = 0; row < MatrixRowCount; ++row)
+        {
+            output.Camera[row] = parameters.RenderRows[row];
+        }
         output.Material = parameters.Material;
         command.IndexCount = parameters.Draw.x;
         command.InstanceCount = prefix[InstanceCapacity - 1];

@@ -28,7 +28,15 @@ namespace Evans::Renderer
         bool LoadedFromAsset = false;
     };
 
-    enum class LightmapBakeState : std::uint8_t { Idle, Queued, Preparing, Baking, Ready, Failed };
+    enum class LightmapBakeState : std::uint8_t
+    {
+        Idle,
+        Queued,
+        Preparing,
+        Baking,
+        Ready,
+        Failed
+    };
 
     struct LightmapBakeStatus
     {
@@ -39,7 +47,9 @@ namespace Evans::Renderer
         // An older completed bake remains inspectable while work is pending,
         // but must not be bound to a different scene/material/light request.
         [[nodiscard]] bool Current() const noexcept
-        { return State == LightmapBakeState::Ready && Published && Published->Generation == RequestedGeneration; }
+        {
+            return State == LightmapBakeState::Ready && Published && Published->Generation == RequestedGeneration;
+        }
     };
 
     // One lazily started worker, one pending request. Superseding requests cancel
@@ -48,7 +58,7 @@ namespace Evans::Renderer
     // Only archive loading runs here. Destruction joins the owned worker.
     class BakedLightmapCache final
     {
-    public:
+      public:
         BakedLightmapCache();
         ~BakedLightmapCache();
         BakedLightmapCache(const BakedLightmapCache&) = delete;
@@ -62,8 +72,8 @@ namespace Evans::Renderer
         void Cancel(); // Retains the last completed bake for a later equivalent request.
         void Reset();  // Also releases published CPU data and resets statistics.
 
-    private:
+      private:
         struct Impl;
         std::unique_ptr<Impl> State;
     };
-}
+} // namespace Evans::Renderer

@@ -12,7 +12,10 @@ cbuffer PostConstants : register(b0)
     float4 Painterly;
 };
 Texture2D<float4> SceneColor : register(t0);
-struct ScreenVertex { float4 Position : SV_POSITION; };
+struct ScreenVertex
+{
+    float4 Position : SV_POSITION;
+};
 ScreenVertex VSMain(uint id : SV_VertexID)
 {
     float2 corner = float2((id << 1u) & 2u, id & 2u);
@@ -38,8 +41,7 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
         int xStart = (quadrant & 1) != 0 ? 0 : -radius;
         int yStart = (quadrant & 2) != 0 ? 0 : -radius;
         float3 sum = 0, sumSquared = 0;
-        [loop] for (int y = 0; y <= radius; ++y)
-        [loop] for (int x = 0; x <= radius; ++x)
+        [loop] for (int y = 0; y <= radius; ++y)[loop] for (int x = 0; x <= radius; ++x)
         {
             float3 value = At(pixel + int2(xStart + x, yStart + y), extent);
             sum += value;
@@ -48,7 +50,11 @@ float4 PSMain(ScreenVertex input) : SV_TARGET
         float count = float((radius + 1) * (radius + 1));
         float3 mean = sum / count;
         float variance = dot(max(sumSquared / count - mean * mean, 0), float3(0.2126f, 0.7152f, 0.0722f));
-        if (variance < bestVariance) { bestVariance = variance; bestColor = mean; }
+        if (variance < bestVariance)
+        {
+            bestVariance = variance;
+            bestColor = mean;
+        }
     }
     return float4(lerp(center.rgb, bestColor, Painterly.y), center.a);
 }

@@ -13,17 +13,18 @@ namespace Evans::Renderer
     struct VolumetricCloudConstants
     {
         Float4 CoverageWeather; // coverage, weather variation, weather frequency, base frequency
-        Float4 DetailProfile; // detail frequency, erosion strength, bottom fade end, top fade start
-        Float4 OffsetSeed; // world-space field offset XYZ, integer seed
-        Float4 Shape; // horizontal edge fade, density contrast, reserved
+        Float4 DetailProfile;   // detail frequency, erosion strength, bottom fade end, top fade start
+        Float4 OffsetSeed;      // world-space field offset XYZ, integer seed
+        Float4 Shape;           // horizontal edge fade, density contrast, reserved
     };
     static_assert(sizeof(VolumetricCloudConstants) == 64, "Cloud shape layout changed");
     inline VolumetricCloudConstants BuildVolumetricCloudConstants(const Techniques::VolumetricCloudSettings& requested)
     {
-        const auto settings = Techniques::SanitizeVolumetricCloudSettings(requested);
+        const Evans::Techniques::VolumetricCloudSettings settings =
+            Techniques::SanitizeVolumetricCloudSettings(requested);
         return {{settings.Coverage, settings.WeatherVariation, settings.WeatherFrequency, settings.BaseFrequency},
-            {settings.DetailFrequency, settings.Erosion, settings.BaseFade, settings.TopFade},
-            {settings.Offset[0], settings.Offset[1], settings.Offset[2], static_cast<float>(settings.Seed)},
-            {settings.EdgeFade, settings.DensityContrast, 0, 0}};
+                {settings.DetailFrequency, settings.Erosion, settings.BaseFade, settings.TopFade},
+                {settings.Offset[0], settings.Offset[1], settings.Offset[2], static_cast<float>(settings.Seed)},
+                {settings.EdgeFade, settings.DensityContrast, 0, 0}};
     }
-}
+} // namespace Evans::Renderer

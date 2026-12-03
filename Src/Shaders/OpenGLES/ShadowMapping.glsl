@@ -1,15 +1,22 @@
 #version 300 es
+precision highp float;
+precision highp int;
+
+#include "TextureSampling.glsl"
+
 #ifdef EVANS_VERTEX_STAGE
 
 // Native line primitives have no face classification. Reject all endpoints of a
 // back-facing original triangle, retaining the native line coverage and clipping.
-layout(location=15) in highp vec4 WireFacePlane;
+layout(location = 15) in highp vec4 WireFacePlane;
 uniform highp int WireFaceCull;
 uniform highp vec4 WireFaceCamera;
 void CullWireFace()
 {
-    if (WireFaceCull!=0 && dot(WireFacePlane,WireFaceCamera)<=0.0)
-        gl_Position=vec4(0.0,0.0,2.0,1.0);
+    if (WireFaceCull != 0 && dot(WireFacePlane, WireFaceCamera) <= 0.0)
+    {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    }
 }
 #endif
 // Native ES single-map shadow depth. Williams, "Casting curved shadows on curved
@@ -50,12 +57,21 @@ const vec2 NoiseDirection = vec2(0.06711056, 0.00583715);
 void main()
 {
     float alpha = VertexAlpha * MaterialParameters.y;
-    if (TextureFlags.x > FlagThreshold) alpha *= texture(DiffuseMap, MaterialUV).a;
-    if (TextureFlags.z > FlagThreshold) alpha *= texture(OpacityMap, MaterialUV).r;
+    if (TextureFlags.x > FlagThreshold)
+    {
+        alpha *= EVSample(DiffuseMap, MaterialUV, float(TextureFlags.x)).a;
+    }
+    if (TextureFlags.z > FlagThreshold)
+    {
+        alpha *= EVSample(OpacityMap, MaterialUV, float(TextureFlags.z)).r;
+    }
     alpha = clamp(alpha, 0.0, 1.0);
     if (MaterialParameters.z > 0.0)
     {
-        if (alpha < MaterialParameters.z) discard;
+        if (alpha < MaterialParameters.z)
+        {
+            discard;
+        }
     }
     else if (RenderParameters.w > FlagThreshold)
     {
@@ -64,7 +80,10 @@ void main()
         vec2 pixel = floor(gl_FragCoord.xy);
         pixel.y = ShadowDepthSize.y - pixel.y - 1.0;
         float threshold = fract(NoiseScale * fract(dot(pixel, NoiseDirection)));
-        if (alpha <= 0.0 || alpha < threshold) discard;
+        if (alpha <= 0.0 || alpha < threshold)
+        {
+            discard;
+        }
     }
 }
 #endif

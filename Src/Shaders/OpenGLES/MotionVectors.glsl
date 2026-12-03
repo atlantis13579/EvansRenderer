@@ -1,16 +1,23 @@
 #version 300 es
+precision highp float;
+precision highp int;
+
+#include "TextureSampling.glsl"
+
 #ifdef EVANS_VERTEX_STAGE
 
 // Native line primitives have no face classification. Reject all endpoints of a
 // back-facing original triangle, retaining the native line coverage and clipping.
 invariant gl_Position;
-layout(location=15) in highp vec4 WireFacePlane;
+layout(location = 15) in highp vec4 WireFacePlane;
 uniform highp int WireFaceCull;
 uniform highp vec4 WireFaceCamera;
 void CullWireFace()
 {
-    if (WireFaceCull!=0 && dot(WireFacePlane,WireFaceCamera)<=0.0)
-        gl_Position=vec4(0.0,0.0,2.0,1.0);
+    if (WireFaceCull != 0 && dot(WireFacePlane, WireFaceCamera) <= 0.0)
+    {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    }
 }
 #endif
 // Rigid per-pixel motion vectors from current/previous homogeneous positions.
@@ -24,7 +31,7 @@ precision highp int;
 precision highp sampler2D;
 
 uniform vec4 ExtentExposure; // full width/height, shutter/(2*interval), maximum radius
-uniform uvec4 Options; // fullscreen stage, diffuse map, opacity map, valid history
+uniform uvec4 Options;       // fullscreen stage, diffuse map, opacity map, valid history
 const float PixelCenter = 0.5;
 const float MinimumClipW = 1.0e-7;
 const float FarDepth = 1.0;
@@ -66,21 +73,39 @@ const float MaximumHalfFloat = 65504.0;
 void main()
 {
     float alpha = SurfaceAlpha;
-    if (Options.y != 0u) alpha *= texture(DiffuseAlpha, SurfaceUV).a;
-    if (Options.z != 0u) alpha *= texture(OpacityMap, SurfaceUV).r;
-    if (AlphaParameters.y > 0.0 && clamp(alpha, 0.0, 1.0) < AlphaParameters.y) discard;
+    if (Options.y != 0u)
+    {
+        alpha *= EVSample(DiffuseAlpha, SurfaceUV, float(Options.y)).a;
+    }
+    if (Options.z != 0u)
+    {
+        alpha *= EVSample(OpacityMap, SurfaceUV, float(Options.z)).r;
+    }
+    if (AlphaParameters.y > 0.0 && clamp(alpha, 0.0, 1.0) < AlphaParameters.y)
+    {
+        discard;
+    }
     VelocityOutput = vec4(0.0);
-    if (Options.w == 0u || PreviousClip.w <= MinimumClipW) return;
+    if (Options.w == 0u || PreviousClip.w <= MinimumClipW)
+    {
+        return;
+    }
     // PreviousClip retains the renderer's zero-to-one depth convention. Only
     // gl_Position was converted to ES clip depth. Divide after interpolation.
     vec3 previousNdc = PreviousClip.xyz / PreviousClip.w;
-    if (any(isnan(previousNdc)) || any(isinf(previousNdc)) || previousNdc.z < 0.0 || previousNdc.z > FarDepth) return;
+    if (any(isnan(previousNdc)) || any(isinf(previousNdc)) || previousNdc.z < 0.0 || previousNdc.z > FarDepth)
+    {
+        return;
+    }
     vec2 previousPixel = (previousNdc.xy * vec2(0.5, -0.5) + 0.5) * ExtentExposure.xy;
     vec2 currentPixel = vec2(gl_FragCoord.x, ExtentExposure.y - gl_FragCoord.y);
     // Jitter is in canonical top-left pixels, independent of the ES image origin.
     vec2 displacement = currentPixel - previousPixel - AlphaParameters.zw;
-    if (any(greaterThan(abs(displacement), vec2(MaximumHalfFloat)))) return;
+    if (any(greaterThan(abs(displacement), vec2(MaximumHalfFloat))))
+    {
+        return;
+    }
     // Store one minus hardware depth before half-float attachment conversion.
-    VelocityOutput = vec4(displacement, 1.0-previousNdc.z, 1.0);
+    VelocityOutput = vec4(displacement, 1.0 - previousNdc.z, 1.0);
 }
 #endif

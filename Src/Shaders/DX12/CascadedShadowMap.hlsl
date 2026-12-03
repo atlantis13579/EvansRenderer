@@ -1,3 +1,6 @@
+
+#include "TextureSampling.hlsli"
+
 // DX12 CSM depth rendering, independently authored for its native draw contract.
 // One draw stream is recorded for each stable directional-light projection.
 // Receiver selection is evaluated in the native lighting shaders; this stage
@@ -59,14 +62,25 @@ ShadowFragment VSMain(MeshInput vertex)
 void PSMain(ShadowFragment fragment)
 {
     float coverage = fragment.VertexOpacity * MaterialCoverage.y;
-    if (ImageOptions.x != 0u) coverage *= BaseTexture.Sample(CoverageSampler, fragment.UV).a;
-    if (ImageOptions.z != 0u) coverage *= CoverageTexture.Sample(CoverageSampler, fragment.UV).r;
+    if (ImageOptions.x != 0u)
+    {
+        coverage *= EVSample(BaseTexture, CoverageSampler, fragment.UV, ImageOptions.x).a;
+    }
+    if (ImageOptions.z != 0u)
+    {
+        coverage *= EVSample(CoverageTexture, CoverageSampler, fragment.UV, ImageOptions.z).r;
+    }
     coverage = saturate(coverage);
     if (MaterialCoverage.z > 0.0f)
+    {
         clip(coverage - MaterialCoverage.z);
+    }
     else if (DrawOptions.w > 0.5f)
     {
-        if (coverage <= 0.0f) discard;
+        if (coverage <= 0.0f)
+        {
+            discard;
+        }
         // Stable interleaved gradient noise converts partial opacity to coverage.
         float threshold = frac(NoiseMultiplier * frac(dot(floor(fragment.Clip.xy), NoiseProjection)));
         clip(coverage - threshold);
